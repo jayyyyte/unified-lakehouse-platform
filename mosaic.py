@@ -185,7 +185,81 @@ def http(url: str, method: str = "GET", body: dict | None = None, timeout: int =
 
 
 # ---------- lifecycle
+def preflight(*, startup=None) -> int:
+    """Inspect the effective Compose config and existing state without starting services."""
+    try:
+        cfg = json.loads(subprocess.check_output(
+            _compose_cmd() + ["config", "--format", "json"], env=docker_env()))
+        services = cfg["services"]
+        kafka = services["kafka"]["environment"]
+        seconds = next((int(arg.split("=")[1]) for arg in services["mysql"]["command"]
+                        if arg.startswith("--binlog_expire_logs_seconds=")), None)
+        disk = Path(os.environ.get("LOCALAPPDATA", ROOT)) if os.name == "nt" else ROOT
+        free = shutil.disk_usage(disk).free / 2**30
+        minimum = float(os.environ.get("MOSAIC_MIN_FREE_GIB", "5"))
+        print(f"preflight: {disk.anchor} {free:.1f} GiB free, minimum {minimum:g} GiB")
+        if free < minimum:
+            raise ValueError("insufficient disk space")
+
+        def inspect(*args):
+            return subprocess.check_output([docker_bin(), *args], env=docker_env(),
+                                           text=True).strip()
+
+        volume = cfg["volumes"]["spark-state"]["name"]
+        existing = inspect("volume", "ls", "-q").splitlines()
+        if volume not in existing:
+            print("preflight: no existing Spark volume")
+            if startup is not None and cfg["volumes"]["kafka-data"]["name"] not in existing:
+                startup["bootstrap"] = True
+            return 0
+        probe = """
+import pathlib, time
+root = pathlib.Path('/state/checkpoints/bronze')
+logs = [p for folder in ('commits', 'offsets') for p in (root/folder).glob('*')
+        if p.name.isdecimal()]
+for p in logs:
+    if not p.stat().st_size:
+        raise SystemExit('empty checkpoint file: ' + str(p))
+print(len(logs), int(time.time() - max((p.stat().st_mtime for p in logs), default=time.time())))
+"""
+        count, age = map(int, inspect("run", "--rm", "--network", "none", "--read-only",
+                          "--mount", f"type=volume,source={volume},target=/state,readonly",
+                          "--entrypoint", "python3", services["spark"]["image"], "-c", probe).split())
+        if count and cfg["volumes"]["kafka-data"]["name"] not in existing:
+            raise ValueError("Spark checkpoint exists but Kafka volume is missing")
+        if startup is not None and not count:
+            startup["bootstrap"] = True
+        print(f"preflight: checkpoint logs intact, age {age}s")
+        retention = int(kafka.get("KAFKA_LOG_RETENTION_MS", 604800000))
+        if retention >= 0 and age * 1000 >= retention:
+            raise ValueError("checkpoint exceeds Kafka time retention. Inspect offsets before up")
+        if seconds is None or (seconds and age >= seconds):
+            print("WARNING: verify MySQL binlog/GTID coverage before resuming Connect")
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        print(f"preflight failed: {exc}")
+        return 1
+    return 0
+
+
+def prepare_topics() -> int:
+    """A brand-new broker has no topics until the first connector emits data."""
+    if compose("up", "-d", "--wait", "kafka"):
+        return 1
+    for path in sorted((ROOT / "domains").glob("*/connectors/*.json")):
+        config = json.loads(path.read_text(encoding="utf8"))["config"]
+        for table in config["table.include.list"].split(","):
+            topic = f"{config['topic.prefix']}.{table.strip()}"
+            if compose("exec", "-T", "kafka", "/opt/kafka/bin/kafka-topics.sh",
+                       "--bootstrap-server", "localhost:9092", "--create", "--if-not-exists",
+                       "--partitions", "1", "--replication-factor", "1", "--topic", topic):
+                return 1
+    return 0
+
+
 def cmd_up(args) -> int:
+    startup = {}
+    if preflight(startup=startup) or (startup.get("bootstrap") and prepare_topics()):
+        return 1
     rc = compose("up", "-d", profiles=args.profile)
     if rc != 0:
         return rc
@@ -296,7 +370,7 @@ def _print_endpoints() -> None:
 
 
 def cmd_down(args) -> int:
-    return compose("down", profiles=["gov", "orch", "console"])
+    return compose("down", "--timeout", "60", profiles=["gov", "orch", "console"])
 
 
 def cmd_clean(args) -> int:
@@ -365,9 +439,12 @@ def cmd_connectors(args) -> int:
             _, st = http(f"{connect_url}/connectors/{name}/status")
             tasks = ", ".join(t["state"] for t in st.get("tasks", [])) or "no tasks yet"
             print(f"  {name:<24} connector={st['connector']['state']}  tasks={tasks}")
+            if st["connector"]["state"] == "FAILED" or "FAILED" in tasks:
+                failed += 1
         except urllib.error.HTTPError as e:
             print(f"  {name:<24} status unavailable (HTTP {e.code})")
-    return 0
+            failed += 1
+    return int(bool(failed))
 
 
 # ---------- abstraction gate
@@ -461,7 +538,7 @@ def cmd_doctor(args) -> int:
     add("mysql cdc prereqs", binlog == "ROW/FULL/ON", binlog or "unreachable")
 
     wal = _pg_q("SELECT current_setting('wal_level')||'/'||"
-                "COALESCE((SELECT pubname FROM pg_publication LIMIT 1),'no-publication')")
+                "COALESCE((SELECT pubname FROM pg_publication WHERE pubname='mosaic_pub'),'no-publication')")
     add("postgres cdc prereqs", wal == "logical/mosaic_pub", wal or "unreachable")
 
     pg_tables = _pg_q("SELECT count(*) FROM pg_tables WHERE schemaname='public'")
@@ -491,7 +568,8 @@ def cmd_doctor(args) -> int:
                 _, st = http(f"http://localhost:{host_port('CONNECT_PORT')}/connectors/{n}/status")
                 tasks = "/".join(t["state"] for t in st.get("tasks", [])) or "no-tasks"
                 detail.append(f"{n}={st['connector']['state']}:{tasks}")
-            add("debezium connectors", all("RUNNING" in d for d in detail), " | ".join(detail))
+            add("debezium connectors", all(re.fullmatch(r".+=RUNNING:RUNNING(/RUNNING)*", d)
+                                           for d in detail), " | ".join(detail))
         else:
             add("debezium connectors", None, "none registered -- python mosaic.py connectors")
     except (urllib.error.URLError, OSError) as e:
@@ -707,7 +785,10 @@ def cmd_bronze(args) -> int:
 def cmd_dbt(args) -> int:
     """Silver + Gold: assemble the dbt project from domains/, then run dbt in its container."""
     dbt_args = [a for a in (args.dbt_args or []) if a != "--"] or ["build"]
-    return compose("run", "--rm", "dbt", *dbt_args, profiles=["transform"])
+    rc = compose("run", "--rm", "dbt", *dbt_args, profiles=["transform"])
+    if not rc and dbt_args[0] in ("build", "run"):
+        return jobs("mosaic_platform.freshness", "table")
+    return rc
 
 
 def jobs(*args: str) -> int:
@@ -720,7 +801,51 @@ def cmd_embed(args) -> int:
     extra = [a for a in (args.extra or []) if a != "--"]
     if "--domain" not in extra:
         extra = ["--domain", args.domain, *extra]
-    return jobs("embeddings", args.action, *extra)
+    rc = jobs("embeddings", args.action, *extra)
+    if not rc and args.action == "refresh" and "--guard-only" not in extra:
+        return jobs("mosaic_platform.freshness", "vector")
+    return rc
+
+
+def cmd_maintain(args) -> int:
+    from tools.trino import query
+    submit = ["exec", "-T", "spark", "/opt/spark/bin/spark-submit",
+              "--conf", "spark.ui.enabled=false", "/opt/mosaic/bronze/maintain.py"]
+    if args.trial:
+        return compose(*submit, "--trial")
+    if args.expire and jobs("mosaic_platform.freshness", "all"):
+        return 1
+    registered = query("SELECT dataset_id FROM platform.platform.datasets "
+                       "WHERE kind IN ('bronze','silver','gold') ORDER BY dataset_id")
+    tables = []
+    for (key,) in registered:
+        if not re.fullmatch(r"iceberg\.(bronze|silver|gold)\.[a-zA-Z_]\w*", key):
+            raise ValueError(key)
+        if args.layer in ("all", key.split(".")[1]):
+            tables.append(key.removeprefix("iceberg."))
+    if not tables:
+        print("No registered tables for this layer")
+        return 1
+    for table in tables:
+        if not table.startswith("bronze."):
+            print(table, query(f"ALTER TABLE iceberg.{table} EXECUTE optimize"))
+    return compose(*submit, *(["--expire"] if args.expire else []), *tables)
+
+
+def cmd_cycle(args) -> int:
+    steps = args.steps.split(",")
+    commands = {"dbt": ["dbt"], "collect": ["collect"], "maintain": ["maintain"],
+                "embed": ["embed", "refresh", "--", "--domain", args.domain]}
+    if not steps or set(steps) - commands.keys() or len(set(steps)) != len(steps):
+        print("Expected distinct comma-separated steps: dbt,collect,maintain,embed")
+        return 2
+    for step in steps:
+        start = time.monotonic()
+        rc = run([sys.executable, str(ROOT / "mosaic.py"), *commands[step]])
+        print(f"cycle {step}: rc={rc} seconds={time.monotonic()-start:.2f}", flush=True)
+        if rc:
+            return rc
+    return 0
 
 
 def cmd_register(args) -> int:
@@ -780,6 +905,8 @@ def main() -> int:
                     help="optional profile; repeatable")
     up.add_argument("--timeout", type=int, default=300)
     up.set_defaults(func=cmd_up)
+    sub.add_parser("preflight", help="check startup risks without starting services").set_defaults(
+        func=lambda _: preflight())
 
     sub.add_parser("down", help="stop the stack, keep data").set_defaults(func=cmd_down)
     sub.add_parser("clean", help="stop the stack and DESTROY all volumes").set_defaults(func=cmd_clean)
@@ -895,6 +1022,50 @@ def main() -> int:
     rg.add_argument("--domain", default="ecommerce")
     rg.add_argument("--dry-run", action="store_true")
     rg.set_defaults(func=cmd_register)
+    domain_test = sub.add_parser("test-domain", help="activate and verify the second domain")
+    domain_test.add_argument("--domain", choices=["jobmarket"], required=True)
+    domain_test.set_defaults(func=lambda a: _tool("domains." + a.domain + ".demo"))
+    tags = sub.add_parser("tags", help="propagate source tags and test the embedding guard")
+    tags.add_argument("--domain", default="ecommerce")
+    tags.set_defaults(func=lambda a: jobs("mosaic_platform.governance.propagate", "--domain", a.domain))
+    sub.add_parser("e4", help="controlled stockout study on a refreshed index").set_defaults(
+        func=lambda _: _tool("experiments.e4_fusion"))
+    sub.add_parser("e2", help="compare two Iceberg layouts on a pinned snapshot").set_defaults(
+        func=lambda _: _tool("experiments.e2_lakehouse"))
+    e3 = sub.add_parser("e3", help="sweep temporary HNSW indexes against exact search")
+    e3.add_argument("--samples", type=int, default=100)
+    e3.set_defaults(func=lambda a: jobs("experiments.e3_vector", "--samples", str(a.samples)))
+    retrieval = sub.add_parser("query", help="rank SQL and ANN results with freshness evidence")
+    retrieval.add_argument("--domain", default="ecommerce")
+    retrieval.add_argument("--text", required=True)
+    retrieval.add_argument("--policy", choices=["rrf", "post_filter", "freshness_weighted"],
+                           default="freshness_weighted")
+    retrieval.add_argument("--decay", choices=["linear", "exponential", "step"])
+    retrieval.add_argument("--k", type=int, default=10)
+    retrieval.set_defaults(func=lambda a: jobs(
+        "mosaic_platform.retrieval", "--domain", a.domain, "--text", a.text,
+        "--policy", a.policy, "--k", str(a.k), *(["--decay", a.decay] if a.decay else [])))
+
+    maintain = sub.add_parser("maintain", help="compact registered Iceberg tables")
+    maintain.add_argument("--layer", choices=("all", "bronze", "silver", "gold"), default="all")
+    mode = maintain.add_mutually_exclusive_group()
+    mode.add_argument("--trial", action="store_true", help="use only a new synthetic table")
+    mode.add_argument("--expire", action="store_true", help="also expire snapshots older than 7 days")
+    maintain.set_defaults(func=cmd_maintain)
+    cycle = sub.add_parser("cycle", help="run one deterministic experiment cycle")
+    cycle.add_argument("--steps", default="dbt,collect,maintain,embed")
+    cycle.add_argument("--domain", default="ecommerce")
+    cycle.set_defaults(func=cmd_cycle)
+
+    for command in ("collect", "freshness"):
+        wm = sub.add_parser(command, help="sample or display dataset watermarks")
+        wm.add_argument("--json", action="store_true")
+        if command == "collect":
+            wm.add_argument("--scope", choices=["all", "cdc", "table", "vector"], default="all")
+        else:
+            wm.set_defaults(scope="show")
+        wm.set_defaults(func=lambda a: jobs("mosaic_platform.freshness", a.scope,
+                                          *(["--json"] if a.json else [])))
 
     ev = sub.add_parser("embed-verify",
                         help="M4 acceptance: counts, semantics, recall, guard, L0 stale hit")
