@@ -8,8 +8,8 @@ Policies:
 | Policy | Behaviour |
 |---|---|
 | `rrf` | the baseline of Cormack et al. (2009). Rank position only; no freshness term. |
-| `weighted` | fixed per-channel weights over normalised scores. |
-| `freshness_weighted` | GR1 Eq. 5.2 — per-channel score scaled by a decay `g(.)` of that channel's staleness. `g` is pluggable (linear, exponential) because determining its right form is the experimental work, not a settled result. |
+| `post_filter` | RRF followed by an eligibility check on the live source. |
+| `freshness_weighted` | Scale reciprocal ranks by SLA-relative completeness decay (linear, exponential or step) and check each key against newer SQL evidence. See ADR 0010. |
 
 Every result carries provenance: which channels contributed, the rank within each, the staleness
 observed, and the decay applied. That provenance is what makes the difference between policies

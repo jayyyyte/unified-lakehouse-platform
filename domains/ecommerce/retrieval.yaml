@@ -8,6 +8,21 @@
 version: 1
 domain: ecommerce
 
+# SQL rows carry (key, score, eligible, source time). The live baseline reads
+# the same fast fact directly from OLTP. Only experiments and post-filter use it.
+channels:
+  sql:
+    dataset: iceberg.gold.product_catalog
+    query: >-
+      SELECT product_id, stock_qty, stock_qty > 0, _src_ts
+      FROM iceberg.gold.product_catalog
+  ann: {index: product_text}
+  live:
+    query: >-
+      SELECT product_id, stock_qty, stock_qty > 0
+      FROM postgresql.public.inventory
+fusion: {depth: 50, rrf_k: 60, decay: exponential}
+
 entity:
   name: product          # what a ranked result is
   key: product_id        # its identifier in every dataset below

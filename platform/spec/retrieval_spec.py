@@ -138,6 +138,8 @@ class Spec:
     entity_key: str
     datasets: tuple[Dataset, ...]
     embeddings: tuple[EmbeddingIndex, ...] = field(default=())
+    channels: dict = field(default_factory=dict)
+    fusion: dict = field(default_factory=dict)
 
     def dataset(self, dataset_id: str) -> Dataset:
         for d in self.datasets:
@@ -247,8 +249,27 @@ def load(domains_dir: Path, domain: str) -> Spec:
         indexes.append(ix)
 
     all_datasets = list(datasets.values()) + [ix.target for ix in indexes]
+    channels, fusion = raw.get("channels", {}), raw.get("fusion", {})
+    if channels or fusion:
+        if set(channels) != {"sql", "ann", "live"}:
+            raise SpecError("expected sql, ann and live channels")
+        if channels["sql"]["dataset"] not in datasets:
+            raise SpecError("undeclared SQL dataset")
+        if channels["ann"]["index"] not in {ix.id for ix in indexes}:
+            raise SpecError("undeclared ANN index")
+        for channel in ("sql", "live"):
+            sql = channels[channel]["query"]
+            if not sql.lower().lstrip().startswith("select ") or ";" in sql:
+                raise SpecError("expected a single SELECT")
+        if fusion.get("decay") not in ("exponential", "linear", "step"):
+            raise SpecError("unknown decay")
+        for name in ("depth", "rrf_k"):
+            _positive_int(fusion.get(name), name)
+        if fusion["depth"] > 1000:
+            raise SpecError("depth exceeds HNSW search limit")
     return Spec(domain=domain, entity_name=entity_name, entity_key=entity_key,
-                datasets=tuple(all_datasets), embeddings=tuple(indexes))
+                datasets=tuple(all_datasets), embeddings=tuple(indexes),
+                channels=channels, fusion=fusion)
 
 
 def load_platform_datasets(path: Path) -> list[Dataset]:
