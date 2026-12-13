@@ -234,8 +234,8 @@ def main() -> int:
         print(f"  {k.ljust(width)}  {counts[k]:>12,}")
     print(f"  {'TOTAL'.ljust(width)}  {total:>12,} rows")
     if total < 10_000_000:
-        print(f"\n  note: GR1 section 10.1 targets 10M+ rows for a meaningful E2 "
-              f"benchmark.\n        --scale full reaches it; this run is for iteration speed.")
+        print(f"\n  note: {a.scale} is below the GR1 section 10.1 target of 10M rows. "
+              "Report the measured count alongside any E2 timings.")
     return 0
 
 

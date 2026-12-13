@@ -41,9 +41,12 @@ def _send(req: urllib.request.Request) -> dict:
         raise TrinoError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}") from e
 
 
-def query_with_columns(sql: str, timeout: float = 600.0) -> tuple[list[str], list[list]]:
+def query_with_columns(sql: str, timeout: float = 600.0, *, session=None, stats=None
+                       ) -> tuple[list[str], list[list]]:
     """Run one statement; return (column names, rows). Raises TrinoError on failure."""
     headers = {"X-Trino-User": USER}
+    if session:
+        headers["X-Trino-Session"] = ",".join(f"{key}={value}" for key, value in session.items())
     url = f"http://localhost:{host_port('TRINO_PORT')}/v1/statement"
     doc = _send(urllib.request.Request(url, data=sql.encode("utf-8"),
                                        headers=headers, method="POST"))
@@ -59,6 +62,9 @@ def query_with_columns(sql: str, timeout: float = 600.0) -> tuple[list[str], lis
         rows.extend(doc.get("data") or [])
         nxt = doc.get("nextUri")
         if not nxt:
+            if stats is not None:
+                stats.update(doc.get("stats", {}))
+                stats["query_id"] = doc["id"]
             return columns, rows
         if time.time() > deadline:
             raise TrinoError(f"query still running after {timeout:.0f}s")
