@@ -101,12 +101,9 @@ def _latest(path: Path, kind: str) -> dict | None:
 def _workload(domain: str):
     """Captured tables minus the connector's own heartbeat relation, and the heartbeat."""
     captured = topology(domain)
-    heartbeat = None
-    for _, config in load_connectors(domain):
-        if not is_mysql(config):
-            heartbeat = _heartbeat_relation(config)
-    work = [c for c in captured if c.relation != heartbeat]
-    return captured, work, heartbeat
+    heartbeats = {_heartbeat_relation(config) for _, config in load_connectors(domain)}
+    work = [c for c in captured if c.relation not in heartbeats]
+    return captured, work, heartbeats
 
 
 def _open_sessions():
