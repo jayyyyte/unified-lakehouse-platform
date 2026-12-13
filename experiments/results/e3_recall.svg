@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 430">
+<title>Recall at ten versus p95 latency for pgvector HNSW</title>
+<rect width="100%" height="100%" fill="#fafbf9"/>
+<g font-family="Segoe UI,Arial,sans-serif" font-size="14" fill="#213842">
+<text x="35" y="35" font-size="21" font-weight="bold">HNSW recall and latency</text>
+<text x="35" y="61">Recall@10 (%)</text>
+<text x="344" y="412" text-anchor="middle">p95 latency (ms)</text>
+<path d="M86 358.0h520" stroke="#d4dedb"/>
+<text x="70" y="363.0" text-anchor="end">90</text>
+<text x="86.0" y="381" text-anchor="middle">0</text>
+<path d="M86 304.0h520" stroke="#d4dedb"/>
+<text x="70" y="309.0" text-anchor="end">92</text>
+<text x="190.0" y="381" text-anchor="middle">1.4</text>
+<path d="M86 250.0h520" stroke="#d4dedb"/>
+<text x="70" y="255.0" text-anchor="end">94</text>
+<text x="294.0" y="381" text-anchor="middle">2.8</text>
+<path d="M86 196.0h520" stroke="#d4dedb"/>
+<text x="70" y="201.0" text-anchor="end">96</text>
+<text x="398.0" y="381" text-anchor="middle">4.2</text>
+<path d="M86 142.0h520" stroke="#d4dedb"/>
+<text x="70" y="147.0" text-anchor="end">98</text>
+<text x="502.0" y="381" text-anchor="middle">5.6</text>
+<path d="M86 88.0h520" stroke="#d4dedb"/>
+<text x="70" y="93.0" text-anchor="end">100</text>
+<text x="606.0" y="381" text-anchor="middle">7</text>
+<text x="640" y="92" font-weight="bold">m / ef_construction</text>
+<polyline points="182.8,282.4 217.2,223.0 308.1,144.7 457.1,115.0" stroke="#167267" fill="none" stroke-width="2"/>
+<circle cx="182.78841713788904" cy="282.3999999999997" r="4" fill="#167267"><title>ef_search 10, 1.30 ms, 92.8%</title></circle>
+<circle cx="217.24443427581613" cy="223.0" r="4" fill="#167267"><title>ef_search 40, 1.77 ms, 95.0%</title></circle>
+<circle cx="308.0964571422103" cy="144.70000000000022" r="4" fill="#167267"><title>ef_search 100, 2.99 ms, 97.9%</title></circle>
+<circle cx="457.08878855828414" cy="115.0" r="4" fill="#167267"><title>ef_search 200, 5.00 ms, 99.0%</title></circle>
+<path d="M640 119h24" stroke="#167267" stroke-width="3"/><text x="675" y="124">8 / 64</text>
+<polyline points="167.8,212.2 227.4,158.2 339.1,158.2 568.9,133.9" stroke="#be5125" fill="none" stroke-width="2"/>
+<circle cx="167.80283429153081" cy="212.20000000000022" r="4" fill="#be5125"><title>ef_search 10, 1.10 ms, 95.4%</title></circle>
+<circle cx="227.43702856667264" cy="158.20000000000022" r="4" fill="#be5125"><title>ef_search 40, 1.90 ms, 97.4%</title></circle>
+<circle cx="339.10309141787" cy="158.20000000000022" r="4" fill="#be5125"><title>ef_search 100, 3.41 ms, 97.4%</title></circle>
+<circle cx="568.858702854563" cy="133.9000000000001" r="4" fill="#be5125"><title>ef_search 200, 6.50 ms, 98.3%</title></circle>
+<path d="M640 147h24" stroke="#be5125" stroke-width="3"/><text x="675" y="152">16 / 64</text>
+<polyline points="196.6,115.0 215.8,88.0 284.2,88.0 407.1,88.0" stroke="#355dad" fill="none" stroke-width="2"/>
+<circle cx="196.56856571095912" cy="115.0" r="4" fill="#355dad"><title>ef_search 10, 1.49 ms, 99.0%</title></circle>
+<circle cx="215.77966856331997" cy="88.0" r="4" fill="#355dad"><title>ef_search 40, 1.75 ms, 100.0%</title></circle>
+<circle cx="284.15736572257134" cy="88.0" r="4" fill="#355dad"><title>ef_search 100, 2.67 ms, 100.0%</title></circle>
+<circle cx="407.0880400040748" cy="88.0" r="4" fill="#355dad"><title>ef_search 200, 4.32 ms, 100.0%</title></circle>
+<path d="M640 175h24" stroke="#355dad" stroke-width="3"/><text x="675" y="180">16 / 128</text>
+<polyline points="192.7,115.0 322.5,115.0 420.0,88.0 519.1,88.0" stroke="#884795" fill="none" stroke-width="2"/>
+<circle cx="192.65296570420782" cy="115.0" r="4" fill="#884795"><title>ef_search 10, 1.44 ms, 99.0%</title></circle>
+<circle cx="322.5486685760386" cy="115.0" r="4" fill="#884795"><title>ef_search 40, 3.18 ms, 99.0%</title></circle>
+<circle cx="419.9896114188637" cy="88.0" r="4" fill="#884795"><title>ef_search 100, 4.50 ms, 100.0%</title></circle>
+<circle cx="519.1458114224265" cy="88.0" r="4" fill="#884795"><title>ef_search 200, 5.83 ms, 100.0%</title></circle>
+<path d="M640 203h24" stroke="#884795" stroke-width="3"/><text x="675" y="208">32 / 128</text>
+<text x="640" y="267" font-weight="bold">ef_search</text>
+<text x="640" y="292">10, 40, 100, 200</text>
+</g></svg>
