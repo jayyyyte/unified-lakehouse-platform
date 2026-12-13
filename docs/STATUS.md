@@ -1,6 +1,8 @@
 # Implementation status (Trạng thái implement)
 
-**Last updated:** 2026-11-17 | **Current milestone:** M4 **done, verified**; M7/E1 **done, verified** (kéo lên trước) → M5 next | **Next action:** M5: chốt câu hỏi nguồn nhàn rỗi (finding 20), rồi viết collector của N1 Freshness Registry (ghi `platform.watermarks`)
+**Cập nhật 2026-12-13.** Đã khôi phục stack và kiểm chứng N1, N2 trên hai domain.
+Xem [RUNBOOK](RUNBOOK.md) để vận hành, [ADR 0009](adr/0009-iceberg-maintenance-and-cycle-driver.md)
+và [ADR 0010](adr/0010-m6-retrieval-and-fusion.md) để hiểu giới hạn phép đo.
 
 Cách nhanh nhất để xem trạng thái thật của hệ thống: `python mosaic.py doctor`.
 
@@ -27,15 +29,10 @@ này là một **snapshot** và bị ghi đè liên tục; còn lịch sử theo
 | **M2** | CDC ingestion + restart-safety demo | Chứng minh CDC không mất dữ liệu khi sập | **done, verified**: không có gap khi SIGKILL dưới tải; WAL guard của GR1 §4.4 được chạy thử, phát hiện **không có tác dụng**, sửa, đo lại |
 | **M3** | Medallion on Iceberg | Spark ghi Bronze, dbt-trino ghi Silver/Gold | **done, verified**: Bronze exactly-once với *cả hai* nguồn replay; đo được KPI latency end-to-end; Silver khớp nguồn sống từng dòng sau các MERGE incremental dưới tải; Gold khớp các số tổng hợp từ nguồn sống |
 | **M4** | Trino federation + embedding pipeline | Kênh chậm (vector index) + đăng ký dataset | **done, verified**: index chỉ chứa thực thể đủ điều kiện lúc refresh kèm ảnh chụp fact nhanh; **L0 tái hiện end-to-end**; 14 dataset đã đăng ký. Quyết định: [ADR 0006](adr/0006-m4-embedding-pipeline.md) |
-| M5 | N1 Freshness Registry | | schema + `platform.datasets` đã có (M4); collector chưa bắt đầu |
-| M6 | N2 Retrieval + fusion engine | | chưa bắt đầu |
-| M7 | Experiments E1–E4 | E1 = so sánh CDC (GR1 Table 4.4) | **E1 done, verified** (2026-11-17, kéo lên trước M5 vì không phụ thuộc gì): đủ 5 KPI trên cả hai nguồn, [báo cáo](../experiments/results/e1_cdc_report.md), [ADR 0007](adr/0007-e1-cdc-comparison.md). E2–E4 chưa bắt đầu |
-| M8 | N3 governance, `jobmarket` domain, console | | chưa bắt đầu |
-
-**Đọc nhanh:** phần "đường ống dữ liệu" (nguồn → CDC → Bronze → Silver → Gold) và **kênh chậm**
-(vector index) đã xong và được chứng minh; lỗi L0 giờ **tái hiện được bằng một lệnh**. Phần "đóng góp
-mới" (Freshness Registry, fusion, governance đầy đủ, domain thứ hai) mới có nền móng: spec domain,
-`platform.datasets`, và chốt chặn N3 chưa có lan truyền.
+| M5 | N1 Freshness Registry | CDC, bảng, vector | **Đã kiểm chứng** bốn trạng thái, cache anchor, no-op build, negative control MySQL, dừng và khôi phục worker. Đã dùng dừng có kiểm soát cho phép thử mất heartbeat. |
+| M6 | N2 Retrieval + fusion engine | SQL, ANN, RRF, post-filter, freshness-weighted | Đã chạy CLI trên hai domain, [ADR 0010](adr/0010-m6-retrieval-and-fusion.md) |
+| M7 | Experiments E1–E4 | [E1](../experiments/results/e1_cdc_report.md), [E2/E3 full](../experiments/results/e2_e3_full_report.md), [E4 small](../experiments/results/e4_grace_report.md) | Đã chạy cả bốn. E2 dưới mốc 10 triệu dòng của GR1. E4 thí điểm trên ba truy vấn. |
+| M8 | N3, jobmarket, console | lineage, guard, demo, API | Đã kiểm tra lan truyền tag trên các phép chiếu khai báo, đóng và mở lại tin, dashboard, GET watermarks và POST query. POST stockout trả 403, 404 trong hai thử nghiệm âm và 200 với bảng tạm rollback. |
 
 ---
 
@@ -85,35 +82,61 @@ gồm cả check mới `bronze stream`.
   để ép Spark chạy lại một batch. Cả hai lần chạy test đều tự rơi vào các trạng thái mà Spark tự xử
   lý được (một lần giữa batch, một lần đúng vào khe commit đã ghi / checkpoint chưa ghi), nên nhánh
   này **chưa bao giờ được kích hoạt**.
-- **Iceberg maintenance** (`optimize`, `expire_snapshots`, `remove_orphan_files`) **chưa tồn tại**.
-  Mỗi MERGE của Silver thêm position-delete files (đã có 5 file trên `silver.orders` sau 4 lần build),
-  mỗi micro-batch Bronze thêm một snapshot, và chưa có gì gộp chúng lại. GR1 giao việc này cho
-  Airflow, nhưng profile `orch` (Airflow) chưa từng được bật.
-- **dbt chưa có lịch chạy**: Silver/Gold chỉ cập nhật khi có người chạy `python mosaic.py dbt`. Vì
-  vậy độ cũ của Gold hiện **do người vận hành quyết định**, cho tới khi có orchestration.
-- Các profile `gov`, `orch`, `console` **chưa từng được bật**. File `docker/api.Dockerfile` chưa tồn
-  tại, nên `console` sẽ build lỗi cho tới M6/M8. (Image `docker/jobs/` của M4 có sẵn mọi dependency mà
-  API của M6 cần; cân nhắc dùng lại.)
-- **Index chưa có lịch refresh**, có chủ đích (ADR 0006, M4-C1): chu kỳ refresh là biến thí nghiệm.
-- **Planner ở quy mô `full`** (100k vector) có tự chọn HNSW không: chưa kiểm. Đường đọc đã pin access
-  path nên kết quả không phụ thuộc vào câu trả lời, nhưng A13 nói "chưa kiểm".
+- Chưa expire snapshot thật hoặc chạy remove_orphan_files. Thử nghiệm GC chỉ dùng bảng giả.
+- Profile gov và orch chưa kiểm. Refresh vẫn chủ động qua cycle, không có lịch nền.
+- Chưa suy rộng E4 sang thay đổi giá, dữ liệu văn bản mới hoặc tải đồng thời.
 
 ## Current runtime state (trạng thái đang chạy)
 
-Stack đang **up** (bring-up 2026-11-10 sau 25 ngày dừng), profile mặc định, 10/10 healthy, Bronze
-stream active với backlog 0; `doctor` pass mọi check. Lần bring-up này mất toàn bộ Kafka (finding 22,
-A14); đã sửa và khôi phục, kiểm chứng tới `reconcile`. Silver và Gold được build lần cuối (84/84) lúc
-2026-11-10 03:38 UTC. **Index chưa refresh lại**: vẫn 946 dòng, `refreshed_at` 2026-10-16 16:46:34 UTC,
-nên giờ nó cũ hơn Gold (loadgen 60 s đã đổi giá, tồn kho, tạo đơn mới). Không có gì tự động refresh cả
-ba. `platform.datasets` có 14 dòng; `platform.watermarks` vẫn rỗng (M5).
+**Kiểm tra ngày 2026-12-13.** Trước khi khởi động, checkpoint 1816 nguyên vẹn.
+Bảy topic dữ liệu đã đọc hết. Kafka còn một heartbeat PostgreSQL 7411,
+Bronze đã nhận với op=c. A10 áp dụng retention theo dung lượng, zstd được
+xác nhận trong worker, MySQL trả binlog_expire_logs_seconds=2592000.
+MinIO tự dọn tmp từ 11 GiB xuống 29–45 MiB. Dọn build cache báo 19,01 GB.
+Sau compact, VHDX giảm 90,50 → 68,22 GiB, ổ C còn 39,14 GiB trống ngay lúc đo.
+WSL cấu hình 22 GB, Docker báo 23.087.403.008 byte RAM. Trino có heap 6 GiB,
+giới hạn 8 GiB và spill volume riêng. PostgreSQL đã xác nhận 1 GB shared_buffers
+và 512 MB maintenance_work_mem.
 
-E1 (2026-11-17) đã ghi thêm tải khoảng 20 phút; sau đó `dbt build` 84/84 (macro Silver đã sửa, A15) và `reconcile` 0/0/0 trên cả 7 bảng lúc 08:04 UTC. Schema nguồn đã hoàn nguyên, không còn cột `e1_ddl_probe`.
+Stack thường dùng 49.556 orders, 93.290 items, 38.243 payments, 7.660 users,
+1.000 products, 48 categories, 1.000 inventory. Reconcile 0/0/0 trên 7 bảng
+sau cả hai lần đo E4. Heartbeat 30 giây trên hai nguồn. Domain jobmarket
+dùng schema và slot riêng. Tổng 21 dataset khi cả hai domain được đăng ký.
+Lần chạy chung sau khi trở về small có 18 model + 107 test dbt thành công,
+reconcile 12 bảng đạt 0/0/0, 21/21 dataset có complete_through. Console
+trả 10 kết quả cho truy vấn mẫu qua trình duyệt. Các mốc tiến khi chạy
+collector. Chạy `python mosaic.py collect` để lấy mẫu mới và `cycle` để
+refresh dữ liệu. Xem [runbook](RUNBOOK.md).
 
-Số dòng hiện tại (seed corpus + phần tăng thêm do load generator): orders 37,037, order_items 70,697,
-payments 30,056, users 6,511, products 1,000, categories 48, inventory 1,000.
+**N1.** Bronze idle khi không có ghi nghiệp vụ, stalled khi tắt heartbeat
+MySQL rồi idle sau khôi phục. Index cũ thiếu lịch sử báo unproven. Sau
+stockout, inventory báo fresh. Qua hai lần MERGE 0 dòng với snapshot categories
+389613330395935545 không đổi, complete_through tiến 09:28:12.047 → 09:28:43.965 UTC.
+Guard chặn cả ba trường văn bản trong thử nghiệm tag có rollback.
+Khi dừng riêng Connect, lần đo ngày 13/12 lúc 23:11:24 giờ Việt Nam cho
+complete_lag_seconds = 91,5 và stalled. Sau khi khởi động lại, lúc 23:12:37
+độ trễ còn 33,9 giây và trạng thái idle. Đây là hai lần lấy mẫu, không đo
+chính xác thời điểm chuyển trạng thái. Lần này dùng dừng có kiểm soát,
+không lặp lại SIGKILL của M2.
 
-Bronze có 318k+ dòng: ba lớp `op=r` cho mỗi key (seed snapshot, resnapshot 2026-10-05, snapshot ban
-đầu 2026-11-10) cùng lịch sử streaming. Vô hại vì Silver sắp theo vị trí nguồn; `reconcile` đã xác nhận.
+Với heartbeat MySQL khai báo 30 giây, keepalive mặc định vẫn có thể làm
+nhịp ghi thực tế dài 48–59 giây. Đã đặt keepalive 10 giây trên stack
+thường và đo lại, xem ADR 0009. Theo dõi độ trễ trong các phiên dài.
+
+**E2/E3.** Bảy bảng nguồn và Bronze op=r khớp manifest 8.317.313 dòng.
+dbt 84/84. Khi bật pushdown, số dòng Trino nhận còn 100 cho cả MySQL
+và PostgreSQL. Hai bộ đếm byte trả 0 ở cả hai chế độ nên không suy ra
+dung lượng mạng. Phân vùng tháng cho Top-100 nhanh gấp 9,92 lần trong
+phép đo này. PostgreSQL chọn HNSW cho cả 96.892 vector đủ điều kiện và
+100.000 vector thử. Với 100 truy vấn có cả self-match, m=16,
+ef_construction=128, ef_search=40 cho recall@10 1,000 và p95 1,75 ms.
+Giữ cấu hình index phục vụ hiện tại để có baseline. Các bảng đo E2 và
+volume `mosaicfull_*` được giữ riêng, E3 dùng các bảng tạm rollback.
+
+**E4.** Với ba truy vấn khi hết hàng, RRF trả 10% kết quả stale. Post-filter
+và fusion có khoảng miễn giảm trong SLA đều đạt 0%, nDCG 0,9887. Khi idle,
+cả ba đạt nDCG 1,0. [Lượt đầu](../experiments/results/e4_fusion_report.md)
+giảm trọng số ngay cả trong SLA và có nDCG idle 0,8456. Cần tập kiểm tra độc lập.
 
 Checkpoint của Bronze đã được **cất sang chỗ khác, không xoá**, ngày 2026-10-05:
 `spark-state:/opt/mosaic/state/checkpoints/bronze.stale-2026-09-23`. Lý do: offset trong checkpoint
@@ -195,7 +218,8 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 20. **Bài toán nguồn nhàn rỗi** (M4, việc của M5). Bronze trễ 20 s nhờ heartbeat CDC, trong khi mọi bảng
     Silver/Gold "trễ" 11 ngày chỉ vì nguồn không có thay đổi. Index build hôm nay vì thế "cũ 11.5 ngày lúc
     ra đời". Watermark event-time **không phân biệt được "đứng yên" với "kẹt"**; collector của N1 phải kết
-    hợp heartbeat (A9) để biết connector đã đọc tới "bây giờ".
+    hợp heartbeat (A9) để biết connector đã đọc tới "bây giờ". **Đã chốt ở ADR 0008:** lưu cả event-time lẫn
+    completeness (`complete_through`); fusion đọc completeness.
 21. **Kênh chậm phải "sai", không chỉ "già"** (M4, thiết kế, ADR 0006 M4-A1). Embedding chỉ mã hoá mô tả, mà
     mô tả không bao giờ đổi (C9). Index cũ chỉ *sai* nếu nó chụp lại tập thực thể đủ điều kiện cùng các fact
     nhanh lúc refresh. Đây là điều kiện để E4 đo được một hiệu ứng có thật.
@@ -213,23 +237,48 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
     commit được **41 ops/s** (M1 từng thấy ~100 ops/s khi chưa có Spark chạy song song; nguyên nhân chênh lệch
     chưa tách), trong khi p95 commit → Bronze gần như không đổi qua các bậc (11.9–13.1 s) và capture p50 giữ
     0.26–0.28 s MySQL, 0.45–0.51 s PostgreSQL. CDC chưa bão hoà ở mức tải máy này tạo được.
+25. **Ba dữ kiện cho N1, đo khi chốt câu hỏi nguồn nhàn rỗi** (M5, 2026-11-17, ADR 0008). (a) MySQL connector **không
+    có heartbeat nào**, nên khi MySQL đứng yên không gì chứng minh được nó còn theo kịp. (b) Watermark một dòng cho cả
+    Bronze **bị heartbeat PostgreSQL chi phối**: lúc 09:30 UTC nó báo tuổi 24 s trong khi các topic MySQL không có gì
+    mới suốt 1 h 39 m. Vì vậy completeness phải tính theo từng connector. (c) **Một lần build incremental không đổi dòng
+    nào không commit Iceberg snapshot**: `silver.categories` không có snapshot nào sau 2026-11-10, dù dbt build nó
+    thành công hôm nay. Mốc neo của completeness ở Silver vì thế lấy từ `run_results.json`, không lấy từ snapshot.
+26. **Metadata của Bronze tăng theo N², không phải dữ liệu** (2026-12-01). Mỗi micro-batch là một commit Iceberg, và
+    mỗi commit ghi một `metadata.json` *mới* chứa toàn bộ danh sách snapshot (~1 KB/snapshot). Sau 4,146 commit:
+    **10.8 GB metadata cạnh 98 MB dữ liệu**, file mới nhất 5.5 MB. Có **3,983/4,146 commit (96%) chỉ chứa một dòng
+    heartbeat PostgreSQL**: bản sửa WAL guard (finding 10) chính là thứ sinh ra commit. Không có gì xoá file cũ,
+    vì `NessieCatalog` (Iceberg 1.5.2) tạo bảng với `table-default.gc.enabled=false` và
+    `table-default.write.metadata.delete-after-commit.enabled=false` (kiểm bằng `javap`), để bảo vệ branch/tag và
+    commit lịch sử của Nessie. **Đã xử lý**: (a) `ALTER TABLE` bật `delete-after-commit` +
+    `previous-versions-max=10` (cũng đã đưa vào DDL của `bronze_stream.py`); chính commit này tự xoá 91 file ra khỏi
+    log. (b) Xoá qua MinIO API 4,046 `metadata.json` cũ nằm ngoài `metadata-log` (10.25 GiB). Kiểm trước khi xoá:
+    Nessie chỉ có `main`, `main` trỏ đúng file có số thứ tự lớn nhất, không có file nào mới hơn, không code nào đọc
+    lịch sử Nessie. Kiểm sau khi xoá, bằng **cả Spark lẫn Trino**: 396,109 dòng = 396,109 `event_id` khác nhau,
+    fingerprint nội dung không đổi, 4,146 snapshot, time-travel về snapshot cũ nhất (2026-10-05), 2026-10-16 và
+    2026-11-10 cho đúng số dòng như trước. `bronze/` trên MinIO: 11 GB → **195 MiB**. Chưa làm: `expire_snapshots`
+    (snapshot vẫn ~1 KB mỗi cái trong file hiện tại) và nén `docker_data.vhdx` để Windows lấy lại chỗ trống.
+    Ghi chú phụ: `nessie.gc.no-warning` không ghi xuống file được (`NessieUtil` chèn nó vào metadata trong bộ nhớ ở
+    mỗi lần load, nên `ALTER` thành no-op). Vì vậy Bronze log một `WARN NessieUtil` ở mỗi lần load bảng. Chỉ là
+    nhiễu log.
+    **Đính chính 2026-12-09: dung lượng chưa được trả lại.** Object bị xoá qua S3 API được MinIO chuyển vào
+    `.minio.sys/tmp` (thùng rác, dọn bất đồng bộ), mà MinIO dừng ngay sau đợt xoá. Đo bằng `du` trên volume (`:ro`):
+    `docker_minio-data` vẫn 11.31 GB, trong đó **11 GB / 8,043 file nằm ở `.minio.sys/tmp`**; `mosaic/warehouse` chỉ
+    427 MB. Con số "11 GB → 195 MiB" ở trên đúng với danh sách object, không đúng với ổ đĩa. Kỳ vọng MinIO dọn thùng
+    rác khi khởi động lại: **chưa kiểm**, phải đo lại volume sau lần `up` tới.
 
 ## Open questions (câu hỏi còn mở)
 
-- **Partition spec của `gold.orders` (A12).** Spec `day x bucket(region, 16)` của GR1 cho ra file
-  khoảng 13 dòng ở quy mô này. Giữ nguyên để trung thành với spec, hay chuyển sang phân vùng theo
-  tháng? Nên chốt trong thí nghiệm E2 ở quy mô `full`. **Đây là quyết định của bạn.**
-- **Kafka retention (A10).** Giữ mặc định 7 ngày (vì Bronze mới là system of record), hay đặt
-  `retention.ms=-1` cho các topic CDC để một lần tắt máy lâu không thể xoá lịch sử chưa được tiêu
-  thụ? *(2026-11-10: trước bản sửa A14, câu hỏi này còn chưa có ý nghĩa, vì Kafka không bền qua
-  một lần tạo lại container. Giờ nó mới thật sự là câu hỏi.)*
-- **Quy mô.** Mọi thứ vẫn ở mức `small` (~36k orders). GR1 §10.1 muốn 10M+ dòng cho E2. Ước tính
-  nạp `full` mất khoảng 40 phút; giờ hình dạng pipeline đã cố định nên đáng làm trước M7.
+- **A12 đã chốt cho lần tạo mới.** Phân vùng theo tháng thay cho ngày × bucket 16.
+  Trên hai triệu đơn hàng, số file giảm 2.928 → 13, trung vị Top-100 giảm
+  1,357 → 0,137 giây. Bảng đang tồn tại giữ layout cũ. Chưa đo lại thời gian MERGE
+  trên layout tháng. Đặt biến dbt `orders_gr1_layout: true` để dựng lại baseline.
+- **Quy mô.** Corpus full sinh được 8.317.313 dòng, gồm 2 triệu orders và 100 nghìn products.
+  Mốc 10 triệu dòng của GR1 chưa đạt. Các thí nghiệm full dùng volume riêng.
 - **Phân vùng Silver (D12).** Silver hiện là các bảng trạng thái hiện tại, không phân vùng; chỉ xem
   lại nếu có consumer cần pruning.
-- **Nguồn nhàn rỗi (finding 20).** Khi nguồn đứng yên, N1 nên báo watermark là gì: `max(_src_ts)` thuần
-  tuý (trung thực về dữ liệu, nhưng báo "cũ" cho một hệ khoẻ), hay nâng lên tới mốc heartbeat gần nhất
-  mà connector đã xác nhận (đúng hơn về "đã biết tới đâu")? Cần chốt ở đầu M5.
+- ~~**Nguồn nhàn rỗi (finding 20).**~~ **Đã chốt 2026-11-17** ([ADR 0008](adr/0008-m5-idle-source-watermark.md)): lưu cả
+  hai mốc, MySQL có heartbeat, tầng dưới thừa hưởng qua time-travel trên Bronze.
+- Cách đọc last_cdc(d) đã chốt theo ADR 0010. Cần kiểm tra ngoài tập hiệu chỉnh.
 
 ---
 
@@ -264,20 +313,10 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 
 ## Immediate next steps (việc tiếp theo)
 
-M4 đã đóng (2026-10-16). E1 của M7 đã xong (2026-11-17, ADR 0007); E2–E4 cần M5, M6 và quy mô `full`. Tiếp theo là M5, N1 Freshness Registry:
-
-1. **Chốt câu hỏi nguồn nhàn rỗi trước** (open question, finding 20): watermark khi nguồn đứng yên là
-   `max(_src_ts)` hay mốc heartbeat đã xác nhận.
-2. **Ba collector** ghi `platform.watermarks` + `watermark_history` cho mọi dòng trong `platform.datasets`:
-   - CDC: offset Connect + `source.ts_ms`, cộng heartbeat;
-   - Table: Bronze đọc từ snapshot summary (Spark ghi `max(_src_ts)`), Silver/Gold đọc **từ dữ liệu**
-     (Trino không ghi được summary, finding 12);
-   - Vector: `max(refreshed_at)` của index (đồng nhất theo thiết kế, ADR 0006 M4-C2).
-   `register` đã có hàm probe dùng lại được (`platform/freshness/register.py`).
-3. M6 sẽ mở rộng `retrieval.yaml` với `channels` + `fusion`. Nhớ cam kết **baseline post-filter** cho E4
-   (ADR 0006, M4-A2).
-4. Cân nhắc các open question ở trên trước E2; nâng quy mô lên `full` trước M7, sau đó kiểm planner có tự
-   chọn HNSW ở 100k vector không (A13).
+1. Đo MERGE và chi phí ANALYZE trên layout tháng. Không thay layout của bảng đang dùng
+   nếu chưa có kế hoạch chuyển đổi.
+2. Đo lại E4 với nhiều truy vấn độc lập, nhánh thay đổi giá và nhiều chu kỳ refresh.
+3. Theo dõi metadata và thời gian time-travel trước khi quyết định expire lịch sử thực.
 
 ### Caveats to carry forward (lưu ý mang theo)
 

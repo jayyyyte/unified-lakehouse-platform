@@ -62,6 +62,8 @@ qua được là một số **cấu hình cụ thể** trong Appendix B và C, v
 | B2 | DataHub → OpenLineage + Marquez | Substitution | [0002](adr/0002-marquez-instead-of-datahub.md) |
 | B3 | Spark (Silver/Gold) + Great Expectations → dbt-trino | Substitution | [0003](adr/0003-dbt-trino-for-silver-gold.md) |
 | B4 | Avro + Confluent Schema Registry → JsonConverter | Substitution | [0005](adr/0005-json-converter.md) |
+| B5 | Driver thí nghiệm `cycle` và `maintain` | Substitution | [0009](adr/0009-iceberg-maintenance-and-cycle-driver.md) |
+| A16 | Heartbeat MySQL và grant INSERT | Change | [0008](adr/0008-m5-idle-source-watermark.md) |
 | C1 | Một bài toán được phát biểu rõ và cái thang trừu tượng 4 bậc (`PROBLEM.md`) | Addition | — |
 | C2 | **N1** Freshness Registry: mặt phẳng watermark query được | Addition | — |
 | C3 | **N2** Fusion engine có tính tới độ tươi, implement §5.3 | Addition | — |
@@ -626,6 +628,14 @@ là một câu trả lời đứng vững cho *"giai đoạn implement thực s�
 
 ## A10. §4.2's "replay capability" expires with Kafka retention
 
+**Quyết định 2026-12-13.** Broker bỏ giới hạn theo thời gian (`log.retention.ms=-1`),
+giữ 2 GiB mỗi partition theo dung lượng, segment 256 MiB. Connect nén zstd.
+Đây là ngưỡng dọn các segment đã đóng, không phải trần dung lượng đĩa.
+Topic có cấu hình riêng vẫn ưu tiên cấu hình đó. Nếu Spark tụt quá xa khi có tải,
+Kafka vẫn có thể xoá offset cần đọc. MySQL giữ binlog 30 ngày (2 592 000 giây)
+để giảm rủi ro mất GTID chưa flush khi máy dừng lâu. Kiểm tra lại trước khi
+resume sau thời gian này. Không bỏ qua lỗi mất offset của Spark.
+
 *("Khả năng replay" của §4.2 hết hạn theo Kafka retention)*
 
 **Phát hiện ở M3, hai lần.** Cùng dạng với A6 và A9: một thuộc tính báo cáo khẳng định mà không nêu
@@ -770,10 +780,13 @@ riêng và vài bucket để trống. Và ở mục tiêu 10M dòng của chính
 
 ### Impact on GR1's claims
 
-Spec thực thi được và tạm thời được giữ như viết. Báo cáo nên bổ sung quy mô mà spec giả định, và việc
-chi phí `ANALYZE` tăng theo số phân vùng, nghĩa là overhead §4.5 đã cảnh báo bị nhân lên bởi lựa chọn
-này. Phân vùng theo tháng (hoặc theo ngày nhưng bỏ bucket region) sẽ hợp với prototype hơn; **đây là
-quyết định còn để ngỏ**. E2 (Top-N pushdown trên Gold) là nơi nên chốt, ở quy mô `full`.
+**Quyết định 2026-12-13.** Chọn `month(created_at)` cho lần tạo mới của `gold.orders`.
+E2 đo hai bản sao cùng snapshot, đã optimize và ANALYZE. Với 2.000.000 đơn hàng,
+day × bucket(region, 16) có 2.928 file, tháng có 13. Trung vị năm lần Top-100
+là 1,357 và 0,137 giây. Tổng hợp bảy ngày là 0,182 và 0,126 giây. Cả hai
+truy vấn cho kết quả giống nhau. Chưa đo chi phí MERGE trên hai layout.
+Biến dbt `orders_gr1_layout: true` giữ baseline khi tạo mới. Không ghi lại
+bảng cũ. [Số liệu E2 và E3](../experiments/results/e2_e3_full_report.md).
 
 *(Bổ sung 2026-10-13: một lần build incremental thay đổi 0 dòng vẫn tốn 45–61 s cho `gold.orders`,
 và chính bảng này đẩy heap Trino lên 6+ GiB trước khi heap bị giới hạn. Xem STATUS finding 15.)*
@@ -786,6 +799,14 @@ dòng.
 ---
 
 ## A13. At prototype scale the planner skips the HNSW index, so §4.5's comparison is vacuous unless pinned
+
+**Cập nhật full ngày 2026-12-13.** PostgreSQL tự chọn
+`Index Scan using product_embeddings_hnsw` cho truy vấn thử trên 96.892
+vector đủ điều kiện. Đo riêng trên 100.000 vector bằng bảng tạm cho E3.
+Dung lượng /dev/shm mặc định 64 MiB không đủ cho thử nghiệm dựng index
+song song với maintenance_work_mem 512 MiB. Đã tái hiện yêu cầu cấp phát
+533.762.048 byte trên container thử. Với shm_size 1 GiB, dựng HNSW trên
+index phục vụ mất 29,767 giây. Kích thước index là 189 MiB.
 
 *(Ở quy mô prototype, planner bỏ qua index HNSW; phép so sánh của §4.5 vô nghĩa nếu không pin đường đi)*
 
@@ -964,6 +985,17 @@ thấy được với `schemas.enable=false`) vẫn chưa được đo.
 
 ---
 
+## A16. Heartbeat MySQL
+
+MySQL đặt heartbeat 30 giây và keepalive 10 giây cho `ecommerce_tx.cdc_heartbeat`.
+Khoảng cách giữa hai lần ghi thực tế được đo trong ADR 0009.
+DDL bổ sung riêng quyền INSERT cho bảng đó. Khi kiểm tra ngày 2026-12-13,
+`SHOW GRANTS` còn cho thấy user do image tạo sẵn đã có ALL trên schema
+ecommerce_tx. Việc thêm grant không thu hẹp các quyền đã có. Không cấp
+FILE và không thu hồi quyền của volume đang dùng. Chi tiết đo ở ADR 0009.
+
+---
+
 # Part B — Substitutions: cùng cam kết, công cụ nhẹ hơn
 
 Mỗi mục giữ đúng điều GR1 *hứa*, và chỉ đổi thứ *thực hiện* lời hứa đó. Trong báo cáo, trình bày nhất
@@ -1087,6 +1119,15 @@ file (merge-on-read). 67 dbt test thay Great Expectations, gồm cả hai phép 
 ## B4. Avro + Confluent Schema Registry → JsonConverter
 
 Trình bày đầy đủ ở **A2**, vì đây trước hết là một finding, sau đó mới là một substitution.
+
+---
+
+## B5. Chu kỳ thí nghiệm thay lịch Airflow
+
+Driver một lượt `python mosaic.py cycle` và lệnh bảo trì độc lập giúp
+kiểm soát thứ tự, thời điểm refresh, thời lượng và mã lỗi trong thí nghiệm.
+Airflow vẫn nằm sau profile orch. Driver không đảm nhận lập lịch định kỳ,
+retry hoặc backfill như Airflow. Xem [ADR 0009](adr/0009-iceberg-maintenance-and-cycle-driver.md).
 
 ---
 

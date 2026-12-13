@@ -3,7 +3,52 @@
 **Ghi chép theo ngày và theo milestone: đã xây gì, kiểm chứng thế nào, và mỗi lần chạy thực sự đo
 được gì.**
 
-Last updated: 2026-10-16 · Covers M0–M4 (M4 complete)
+Last updated: 2026-12-13 · M0–M4 và các lần đo tiếp theo
+
+### 2026-12-13 · Phiên full độc lập
+
+- Project `mosaicfull` dùng các volume riêng. Lần đầu, Spark gặp
+  `UnknownTopicOrPartitionException` vì broker mới chưa có topic. Tạo đủ topic
+  trước khi chạy Spark đã xử lý lỗi. Nạp 8.317.313 dòng vào hai nguồn trong
+  533,6 giây. Đối chiếu riêng op=r ở Bronze khớp từng bảng với manifest.
+- dbt full hai thread hoàn thành 12 model và 72 test trong 138,67 giây.
+  Đỉnh user memory của truy vấn tạo bảng lớn nhất là 1.349.253.698 byte ở
+  silver.order_items. Bốn truy vấn tạo bảng cao nhất đều báo 0 byte spill.
+- Lần publish index đầu thất bại sau khi mã hóa. Thử nghiệm độc lập với
+  /dev/shm mặc định 64 MiB tái hiện lỗi cấp phát 533.762.048 byte. Nâng
+  shm_size lên 1 GiB, publish lại từ Gold snapshot 2289522104422328093.
+  HNSW xây trong 29,767 giây, 96.892 vector đủ điều kiện. Không cộng
+  3.108 vector chỉ dùng cho benchmark vào index phục vụ.
+- Bảo trì không expire trên bảng thật. Spark xác minh snapshot trước khi gộp
+  vẫn đọc được 8.317.462 dòng Bronze, gồm các heartbeat. Số file đang dùng
+  tại hai lần đo là 1.159 → 13 trong khi stream tiếp tục ghi.
+- [E2/E3](../experiments/results/e2_e3_full_report.md) so sánh hai layout trên
+  cùng snapshot và 16 cấu hình HNSW trên 100.000 vector. Phân vùng tháng
+  là mặc định mới cho lần tạo bảng, không rewrite dữ liệu cũ. Planner chọn
+  HNSW ở full. Truy vấn exact có p95 91,38 ms so với 1,75 ms với m=16,
+  ef_construction=128, ef_search=40 trên tập 100 truy vấn đã đo.
+
+### 2026-12-13 · Khôi phục, N1–N3 và E4
+
+- Trước khi bật dịch vụ, xác minh checkpoint 1816, offset 7 topic nghiệp vụ và
+  một heartbeat 7411. Kafka giữ theo dung lượng, Connect dùng zstd. Bronze đã
+  ghi heartbeat còn lại. Reconcile 7 bảng đạt 0/0/0. MinIO tmp từ 11 GiB còn
+  29–45 MiB. DiskPart giảm VHDX 97.177.829.376 → 73.251.422.208 byte.
+- Đo heartbeat và bảo trì theo [ADR 0009](adr/0009-iceberg-maintenance-and-cycle-driver.md).
+  dbt 84/84. Cùng snapshot categories 389613330395935545 qua hai lần build,
+  complete_through tăng từ 09:28:12.047 lên 09:28:43.965 UTC.
+- E4 thử hai cách suy giảm, lưu cả [lượt đầu](../experiments/results/e4_fusion_report.md)
+  và [lượt hiệu chỉnh](../experiments/results/e4_grace_report.md). Tồn kho được phục hồi.
+  Demo jobmarket chạy thành công với bảng nguồn và slot riêng. Console khởi động,
+  trả watermark và kết quả query. Hai kiểm thử âm cho endpoint stockout
+  trả 403 khi thiếu header và 404 với khóa không tồn tại.
+  Kiểm thử HTTP dương qua chính Handler trên bảng tạm trong PostgreSQL
+  trả 200, previous_qty=7 và stock_qty=0. Transaction đã rollback.
+- Sau khi trở về stack thường, kiểm tra dừng Connect và khôi phục cho thấy
+  độ trễ completeness Bronze giảm từ 91,5 xuống 33,9 giây. Hai domain có
+  137 cạnh lineage, 8 tag khai báo và 19 tag do lan truyền.
+  Sau khi phục hồi, dbt 125/125, cả 12 bảng Silver khớp nguồn và cả 21
+  dataset có bằng chứng completeness. Đã kiểm trình duyệt trả 10 kết quả.
 
 > Thuật ngữ khó tra ở
 > [PROBLEM.md, Phụ lục C](PROBLEM.md#phụ-lục-c--bảng-thuật-ngữ-glossary).*
@@ -84,7 +129,7 @@ trích từ output thật, không bao giờ trích từ kỳ vọng.
 | **M2** | CDC ingestion + restart-safety demo | **done, verified** | **2026-09-08** | `restart-safety` PASS, `wal-guard` PASS (sau một bản sửa do chính M2 phát hiện ra) |
 | **M3** | Medallion on Iceberg (Spark Bronze, dbt-trino Silver/Gold) | **done, verified** | **2026-10-05** | `bronze-verify exactly-once` + `replay` PASS; đo KPI latency; `reconcile` khớp tuyệt đối sau MERGE dưới tải |
 | **M4** | Trino federation + embedding pipeline | **done, verified** | **2026-10-16** | `embed-verify --with-refresh` 7/7 PASS: counts, semantics, recall (plan đã kiểm), guard, no drift, **L0 stale hit**, L0 fixed; `register` 14 dataset |
-| M5 | N1 Freshness Registry | có schema, chưa có collector | — | — |
+| M5 | N1 Freshness Registry | có schema; câu hỏi nguồn nhàn rỗi đã chốt (2026-11-17, ADR 0008: hai mốc event-time + completeness, heartbeat MySQL, kế thừa qua time-travel); chưa có collector | — | — |
 | M6 | N2 Retrieval + fusion engine | chưa bắt đầu | — | — |
 | M7 | Experiments E1–E4 | **E1 done, verified**; E2–E4 chưa bắt đầu | E1: **2026-11-17** | `e1` 6 phase pass trên cả hai nguồn; `e1_cdc_report.md`; lần DDL đầu fail → A15 |
 | M8 | N3 governance, `jobmarket` domain, console | chưa bắt đầu | — | — |
@@ -702,7 +747,7 @@ Trên 100 vector truy vấn lấy mẫu từ index, k = 10, sau khi pin access p
 |---|---|---|
 | A13 | Ở 946 vector, planner chọn sequential scan (cost 230) thay vì HNSW (cost 417). Không pin thì "ANN" thực chất là exact, và thí nghiệm Track 2 của §4.5 cho recall 1.0 cùng đường cong `ef_search` phẳng, **vô nghĩa** | CHANGES-FROM-GR1 A13 |
 | D17 | Checkpoint Spark trên named volume không bền khi Docker Desktop dừng cứng: bốn file metadata 0 byte | CHANGES-FROM-GR1 D17 |
-| (M5) | **Bài toán nguồn nhàn rỗi.** Bronze trễ 20 s nhờ heartbeat CDC, còn Silver/Gold "trễ" 11 ngày chỉ vì nguồn đứng yên. Watermark event-time không phân biệt được "đứng yên" với "kẹt" | ADR 0006 M4-A3; CHANGES-FROM-GR1 C2 |
+| (M5) | **Bài toán nguồn nhàn rỗi.** Bronze trễ 20 s nhờ heartbeat CDC, còn Silver/Gold "trễ" 11 ngày chỉ vì nguồn đứng yên. Watermark event-time không phân biệt được "đứng yên" với "kẹt". **Chốt 2026-11-17:** lưu thêm `complete_through` chứng minh bằng heartbeat | ADR 0006 M4-A3; ADR 0008; CHANGES-FROM-GR1 C2 |
 
 ### 7.8 Lỗi tự bắt được trong M4
 

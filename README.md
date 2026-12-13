@@ -8,8 +8,8 @@ the system that report specifies, plus the components that carry its novelty.
 **Start here:** [`docs/PROBLEM.md`](docs/PROBLEM.md) — the one concrete failure this platform
 exists to fix, and the four-rung ladder from that failure to a domain-generic platform.
 
-Working on the code? [`CLAUDE.md`](CLAUDE.md) carries the durable context and the
-environment gotchas; [`docs/STATUS.md`](docs/STATUS.md) says what is actually built and
+See [the runbook](docs/RUNBOOK.md) for startup and recovery.
+[`docs/STATUS.md`](docs/STATUS.md) says what is actually built and
 verified right now. `python mosaic.py doctor` reports live state in one command.
 
 ---
@@ -45,12 +45,18 @@ Optional profiles, each opt-in so the default footprint stays survivable on one 
 ```bash
 python mosaic.py up --profile gov       # OPA + Marquez
 python mosaic.py up --profile orch      # Airflow
+docker compose -f docker/compose.yaml --profile jobs build jobs  # needed once before console
 python mosaic.py up --profile console   # MOSAIC API + demo console
 ```
 
 | Command | |
 |---|---|
 | `python mosaic.py status` | health of every running service |
+| `python mosaic.py preflight` | read startup checks without starting services |
+| `python mosaic.py cycle --steps dbt,collect,embed` | refresh registered datasets once |
+| `python mosaic.py freshness` | compare event time with completeness |
+| `python mosaic.py query --text "waterproof hiking backpack"` | rank with SQL and ANN |
+| `python mosaic.py test-domain --domain jobmarket` | activate a second CDC domain and exercise a temporary closure |
 | `python mosaic.py logs [service]` | tail logs |
 | `python mosaic.py sql` | Trino CLI |
 | `python mosaic.py psql [--database ...]` | PostgreSQL shell |
@@ -76,10 +82,9 @@ platform/          *** GENERIC CORE -- no domain vocabulary permitted ***
   spec/              schema + validation for <domain>.yaml
 domains/
   ecommerce/         ddl/, connectors/, retrieval.yaml, tags.yaml
-  jobmarket/         the same four things -- and nothing else       (L3 proof)
-services/api/      FastAPI: /retrieve, /freshness, /admin
-services/console/  demo UI
-experiments/       E1..E4 runners; results/ as CSV + plots
+  jobmarket/         optional connector template, DDL, Gold, tags, retrieval, demo
+services/api/      local console, /query, /freshness, /watermarks, /stockout
+experiments/       E1..E4 runners, JSONL ledgers and Markdown reports
 docs/adr/          architecture decision records
 ```
 
@@ -91,7 +96,7 @@ is a well-known assembly. Reproducing it is necessary but is not the contributio
 | | Component | Gap it closes |
 |---|---|---|
 | **N1** | Freshness Registry | Iceberg exposes snapshots, Debezium exposes offsets, catalogs expose lineage — nobody joins them into one answer to *"how old is the data behind this result?"* Without it, GR1 Eq. 5.1 cannot be evaluated at all. |
-| **N2** | Freshness-aware hybrid fusion | GR1 §5.3's declared research contribution, currently a problem statement with no implementation and no measurement. |
+| **N2** | Freshness-aware hybrid fusion | [Pilot comparison](experiments/results/e4_grace_report.md) against RRF and live post-filtering. |
 | **N3** | Tag propagation reaching embeddings | GR1 §1.1 names PII leaking through embeddings as a motivating gap; §4.6's two masking layers both stop at the relational boundary. |
 | **N4** | Freshness-SLA query routing *(stretch)* | Makes the freshness plane actionable rather than merely observable. |
 
@@ -127,11 +132,8 @@ itself -- written to be read directly while drafting the GR2 report.
 | Milestone | |
 |---|---|
 | **M0** Problem spec, skeleton, stack definition | **done** |
-| M1 Sources, seed, load generator | next |
-| M2 CDC ingestion + restart-safety demo | |
-| M3 Medallion on Iceberg | |
-| M4 Trino federation + embeddings | |
-| M5 N1 Freshness Registry | |
-| M6 N2 Retrieval + fusion | |
-| M7 Experiments E1–E4 | |
-| M8 N3 governance, second domain, console | |
+| M1–M4 Sources, CDC, medallion, embeddings | verified |
+| M5 N1 Freshness Registry | collectors, idle and stall controls |
+| M6 N2 Retrieval + fusion | two-domain pilot |
+| M7 Experiments E1–E4 | [E1](experiments/results/e1_cdc_report.md), [E2/E3](experiments/results/e2_e3_full_report.md), [E4](experiments/results/e4_grace_report.md) |
+| M8 N3 governance, second domain, console | projection mappings, guard controls, local demo |

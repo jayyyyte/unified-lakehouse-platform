@@ -182,6 +182,84 @@ tool?"* không còn là lời khẳng định về **ý định** nữa, mà tr�
 
 ---
 
+## What the product is, and where its value lies (sản phẩm là gì, giá trị nằm ở đâu)
+
+> **Vì sao có mục này.** Cái thang ở trên trả lời *vì sao kỹ thuật này đúng*. Nó chưa trả lời *vì sao
+> có người cần nó*. Đó là hai câu hỏi khác nhau, và hội đồng thường hỏi cả hai. Mục này trả lời câu
+> thứ hai.
+
+### Hai phần với giá trị rất khác nhau
+
+| Phần | Gồm gì | Có gì mới? |
+|---|---|---|
+| **A. Đường ống dữ liệu** (*data pipeline*) | OLTP → Debezium CDC → Kafka → Iceberg Bronze/Silver/Gold → Trino; vector index trên pgvector | **Không mới.** Đây là kiến trúc lakehouse chuẩn, Databricks hay Snowflake đều bán đúng thứ này. |
+| **B. Lớp truy hồi biết độ tươi** (*freshness-aware retrieval layer*) | N1 Freshness Registry, N2 fusion có xét độ tươi, N3 governance lan tới embedding | **Đây là phần mới.** Nó sửa lỗi L0, thứ mà các sản phẩm hiện có không xử lý. |
+
+Phần A là **nền móng bắt buộc**: không có nó thì không có watermark để đo, và không tái hiện được lỗi
+L0 trên dữ liệu thật. Nhưng **giá trị nằm ở phần B**. Định vị trong GR1 (*"bản thay thế
+Databricks/Snowflake tự host"*) đặt phần A lên đầu, nên rất dễ bị hỏi ngược lại *"vậy khác Databricks
+chỗ nào?"*. Câu trả lời là phần B.
+
+Một câu gọn: **MOSAIC là một nền tảng lakehouse mà lớp truy hồi của nó biết dữ liệu của mình cũ bao
+nhiêu.**
+
+### Người dùng đưa gì vào, nhận gì ra
+
+Người dùng là **đội data engineering** của một tổ chức, không phải người dùng cuối.
+
+- **Đưa vào:** một thư mục `domains/<tên>/`, gồm DDL nguồn, cấu hình connector, các model Gold,
+  `retrieval.yaml` (entity nào, kênh nào, SLA độ tươi bao nhiêu, policy fusion nào) và tag PII. **Không
+  sửa code lõi.** Điều này được kiểm bằng `check-abstraction` và domain thứ hai `jobmarket` (L3).
+- **Nhận ra:** một truy vấn top-*k* trả về kết quả **kèm watermark của từng kênh**. Kênh nào cũ hơn
+  SLA thì bị giảm trọng số, thay vì được tin ngang bằng như trong RRF.
+- **Kèm theo:** PII được che ngay từ CDC (đã kiểm chứng ở M1), và cột đã gắn tag nhạy cảm không thể
+  thành đầu vào của embedding (guard chạy từ M4).
+
+> **Cập nhật 2026-12-13.** N1 và N2 đã chạy trên ecommerce và jobmarket.
+> Lệnh thật và giới hạn của phép đo nằm trong [RUNBOOK](RUNBOOK.md) và
+> [ADR 0010](adr/0010-m6-retrieval-and-fusion.md).
+
+### Ai gặp đúng lỗi này
+
+Ai **ghép một index cập nhật chậm với dữ liệu thay đổi nhanh** thì đều gặp lỗi này. Lỗi giống nhau,
+chỉ khác từ ngữ, và đó chính là bất biến của L2.
+
+| Ngành | Kênh chậm | Sự thật thay đổi nhanh | Lỗi người dùng thấy |
+|---|---|---|---|
+| Thương mại điện tử (`ecommerce`) | embedding sản phẩm | tồn kho, giá | gợi ý món đã hết hàng |
+| Tuyển dụng (`jobmarket`) | embedding tin tuyển dụng | tin bị đóng | ứng tuyển vào vị trí đã tuyển xong |
+| Bất động sản, cho thuê | embedding tin đăng | nhà đã có người thuê | liên hệ thì được báo "hết rồi" |
+| Chatbot nội bộ (RAG) | embedding tài liệu | chính sách vừa sửa | bot trả lời theo quy định cũ |
+
+Hai dòng đầu là hai domain của đồ án. Hai dòng sau **chưa được hiện thực**, chỉ là suy luận từ cùng
+bất biến. Dòng RAG đáng chú ý nhất: đây là dạng ứng dụng đang được nhiều tổ chức triển khai, và nó gặp
+đúng sự bất đối xứng độ tươi này.
+
+### Một tổ chức sẽ dùng nó theo cách nào
+
+1. **Gắn phần B vào hệ thống sẵn có.** Đây là cách hợp lý nhất cho tổ chức **đã có** lakehouse. Họ
+   không cần mua lại phần A. Lớp B đọc watermark từ những thứ họ đã có (Iceberg snapshot, Kafka
+   offset, thời điểm refresh của index), rồi sửa lại cách ghép kết quả.
+2. **Dùng trọn gói A+B, tự host.** Dành cho tổ chức chưa có hạ tầng dữ liệu, hoặc buộc phải giữ dữ
+   liệu trong nhà vì chủ quyền dữ liệu hay chi phí license (tài chính, y tế, cơ quan nhà nước; GR1
+   §1.2).
+
+Cả hai cách chỉ thuyết phục được khi có **con số**: stale-hit rate@10 giảm mà nDCG@10 không giảm, đo so
+với oracle trên dữ liệu của chính họ. Con số đó là kết quả của E4, sau M5 và M6. **Cho tới lúc đó, giá
+trị của phần B mới là luận điểm, chưa phải bằng chứng.**
+
+### Với đồ án, "sản phẩm cuối" được đánh giá bằng gì
+
+Không phải bằng việc có bán được hay không, mà bằng ba điều kiểm chứng được:
+
+| Điều cần chứng minh | Phép thử | Trạng thái |
+|---|---|---|
+| Hệ thống chạy thật, end-to-end | M1–M4, `python mosaic.py doctor` | done, verified |
+| Lỗi tái hiện được, và bản sửa **đo được** là có hiệu quả | `stockout` (đã có); E4 (chưa có) | nửa đầu xong |
+| Đây là nền tảng, không phải code viết riêng cho một bài toán | `check-abstraction`, `test-domain --domain jobmarket` | chưa xong (L3) |
+
+---
+
 ## What this buys, restated plainly (tóm lại, cái thang mang lại gì)
 
 GR1 đã chỉ ra ba khoảng trống (*gaps*). Cái thang khớp với chúng như sau:
@@ -202,7 +280,7 @@ platform**, dưới dạng một domain thứ hai chạy trên nó mà không ph
 
 | # | File | Đọc để biết |
 |---|---|---|
-| 1 | **PROBLEM.md** (file này) | Dự án giải quyết vấn đề gì; cái thang L0→L3 |
+| 1 | **PROBLEM.md** (file này) | Dự án giải quyết vấn đề gì; cái thang L0→L3; sản phẩm là gì và ai cần nó |
 | 2 | Phụ lục B, C bên dưới | Bức tranh kiến trúc + thuật ngữ |
 | 3 | [STATUS.md](STATUS.md) | Dự án đang ở đâu: milestone nào xong, cái gì đã kiểm chứng |
 | 4 | [BUILD-LOG.md](BUILD-LOG.md) | Nhật ký xây dựng từng milestone: đầu việc, cách làm, output, số đo |
