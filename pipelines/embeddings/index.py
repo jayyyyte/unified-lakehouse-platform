@@ -59,6 +59,7 @@ def read_source(ix: EmbeddingIndex) -> dict:
     if not ts:
         raise RuntimeError(f"source '{src.id}' declares no row_timestamp_column; an index "
                            f"cannot be stamped with a watermark without one")
+    pinned_at = dt.datetime.now(dt.timezone.utc).isoformat()
     snap = _current_snapshot(src.relation)
     pinned = f" FOR VERSION AS OF {snap[0]}" if snap else ""
     cols = [ix.key, *ix.text, *ix.snapshot]
@@ -81,6 +82,7 @@ def read_source(ix: EmbeddingIndex) -> dict:
         "watermark": db.parse_ts(rows[0][n]),
         "rows_source": int(rows[0][n + 1]),
         "snapshot_id": snap[0] if snap else None,
+        "pinned_at": pinned_at,
         "snapshot_committed_at": snap[1] if snap else None,
     }
 
@@ -196,6 +198,7 @@ def refresh(spec, ix: EmbeddingIndex, guard_only: bool = False) -> int:
     event.update({
         "outcome": "ok",
         "source_snapshot_id": data["snapshot_id"],
+        "pinned_at": data["pinned_at"],
         "source_snapshot_committed_at": data["snapshot_committed_at"],
         "rows_source": data["rows_source"], "rows_eligible": len(data["rows"]),
         "rows_embedded": len(texts), "eligible": ix.eligible,

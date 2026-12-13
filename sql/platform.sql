@@ -45,9 +45,12 @@ CREATE TABLE platform.datasets (
 -- ---------------------------------------------------------------------
 CREATE TABLE platform.watermarks (
     dataset_id      TEXT PRIMARY KEY REFERENCES platform.datasets(dataset_id) ON DELETE CASCADE,
-    watermark_ts    TIMESTAMPTZ NOT NULL,
+    watermark_ts    TIMESTAMPTZ,
+    complete_through TIMESTAMPTZ,
+    complete_lag_seconds DOUBLE PRECISION,
+    anchor_ts       TIMESTAMPTZ,
     observed_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    lag_seconds     DOUBLE PRECISION NOT NULL,
+    lag_seconds     DOUBLE PRECISION,
     source_position TEXT NULL,
     collector       TEXT NOT NULL,
     detail          JSONB NOT NULL DEFAULT '{}'::jsonb
@@ -57,13 +60,18 @@ CREATE TABLE platform.watermarks (
 CREATE TABLE platform.watermark_history (
     id              BIGSERIAL PRIMARY KEY,
     dataset_id      TEXT NOT NULL,
-    watermark_ts    TIMESTAMPTZ NOT NULL,
+    watermark_ts    TIMESTAMPTZ,
+    complete_through TIMESTAMPTZ,
+    complete_lag_seconds DOUBLE PRECISION,
+    anchor_ts       TIMESTAMPTZ,
+    detail          JSONB NOT NULL DEFAULT '{}'::jsonb,
     observed_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    lag_seconds     DOUBLE PRECISION NOT NULL,
+    lag_seconds     DOUBLE PRECISION,
     source_position TEXT NULL
 );
 CREATE INDEX idx_wm_hist_dataset_time
     ON platform.watermark_history (dataset_id, observed_at DESC);
+CREATE INDEX idx_wm_hist_anchor ON platform.watermark_history(dataset_id, anchor_ts DESC, id DESC);
 
 -- ---------------------------------------------------------------------
 -- N3 governance: tags are attached to (dataset, column) pairs and propagate along

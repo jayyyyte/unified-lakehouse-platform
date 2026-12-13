@@ -299,7 +299,8 @@ lại dòng trong `experiments/results/embedding_events.jsonl`.
 - `eligible` là SQL thô do domain viết, được tin ở cùng mức với Gold model của domain đó.
 
 **Để ngỏ cho M5.** Bài toán nguồn nhàn rỗi (M4-A3): watermark event-time không phân biệt được "đứng yên"
-với "kẹt". Collector của N1 cần kết hợp heartbeat của CDC.
+với "kẹt". Collector của N1 cần kết hợp heartbeat của CDC. **Đã chốt ở [ADR 0008](0008-m5-idle-source-watermark.md)**:
+`refreshed_at` giữ nguyên nghĩa; completeness của index được collector suy ra từ Gold đã đọc (M5-A4).
 
 **Đảo ngược được.** Mọi tri thức domain nằm trong `retrieval.yaml` và một Gold model; runner không biết
 gì về chúng.

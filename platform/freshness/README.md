@@ -10,9 +10,9 @@ Collectors, one per source of truth:
 
 | Collector | Reads | Produces |
 |---|---|---|
-| CDC | Kafka Connect offsets + the envelope `source.ts_ms` | how far behind each connector is |
-| Table | Iceberg snapshot summary (`max(_src_ts)` recorded at commit) | how fresh each materialised relation is |
-| Vector | the index's declared `row_timestamp_column` | how fresh the embedding index is |
+| CDC | Connect offsets and non-snapshot changes, including heartbeat rows | minimum proof across connectors, latest business event separately |
+| Table | dbt execute anchors, Bronze time travel and upstream history | Silver and Gold event time and completeness |
+| Vector | refresh ledger matched by embedded_at and pinned source version | source proof at refresh, never the latest proof by default |
 
 **Design note.** Per-entity watermarks are *not* materialised — that does not scale past a few
 million rows. Each dataset instead declares in `platform.datasets.row_timestamp_column` the
