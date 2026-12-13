@@ -405,10 +405,7 @@ def cmd_restart(a: argparse.Namespace) -> int:
 
     # The connector writes its own heartbeat, so that relation is background traffic for
     # every measurement here, not part of the workload being drained.
-    heartbeat_relation = None
-    for _, config in load_connectors(a.domain):
-        if not is_mysql(config):
-            heartbeat_relation = _heartbeat_relation(config)
+    heartbeats = {_heartbeat_relation(config) for _, config in load_connectors(a.domain)}
 
     print(f"restart-safety: domain={a.domain}  mode={a.mode}  rate={a.rate}/s")
     print(f"  connectors: {', '.join(names)}")
@@ -514,7 +511,7 @@ def cmd_restart(a: argparse.Namespace) -> int:
     # detector watching every topic could never see the stream go flat for its own reasons
     # -- one run reported 214 s of "recovery" that was really the harness waiting on a
     # heartbeat it had itself put into the capture set.
-    drain_topics = [c.topic for c in captured if c.relation != heartbeat_relation]
+    drain_topics = [c.topic for c in captured if c.relation not in heartbeats]
 
     # The committed offset is polled in the *same* loop rather than afterwards. Polled
     # afterwards, the first observation can only be as early as the loop above finished,
@@ -530,7 +527,7 @@ def cmd_restart(a: argparse.Namespace) -> int:
     # two mechanisms, so "catch-up time" has to be a number for each of them, not one
     # for the worker). A connector is caught up when its own topics stop advancing.
     topics_of = {n: [c.topic for c in captured
-                     if c.connector == n and c.relation != heartbeat_relation]
+                     if c.connector == n and c.relation not in heartbeats]
                  for n in names}
 
     def per_connector(snap: dict) -> dict[str, int]:

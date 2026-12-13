@@ -53,8 +53,10 @@ CREATE TABLE IF NOT EXISTS payments (
 ) ENGINE=InnoDB;
 
 -- ---- CDC replication user ----
+CREATE TABLE IF NOT EXISTS ecommerce_tx.cdc_heartbeat (ts TIMESTAMP(6) NOT NULL);
 -- Grants required by Debezium: SELECT (snapshot) + REPLICATION privileges.
 CREATE USER IF NOT EXISTS 'cdc'@'%' IDENTIFIED BY 'cdcpw';
 GRANT SELECT, RELOAD, SHOW DATABASES, REPLICATION SLAVE, REPLICATION CLIENT
     ON *.* TO 'cdc'@'%';
+GRANT INSERT ON ecommerce_tx.cdc_heartbeat TO 'cdc'@'%';
 FLUSH PRIVILEGES;

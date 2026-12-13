@@ -42,10 +42,8 @@ class SessionDied(RuntimeError):
 class SqlSession:
     """A writer process fed over stdin, plus one-shot reads on the side.
 
-    Writes run as an operator account, not as `cdc`. The replication account holds
-    only the least-privilege grants of GR1 Appendix A (SELECT + REPLICATION on
-    MySQL), so it cannot INSERT at all; generating load is an operator action in
-    the same sense seeding is.
+    MySQL workload writes run as an operator account. See A16 for the separate
+    heartbeat grant and the bootstrap account's schema privileges.
     """
 
     name = "?"
