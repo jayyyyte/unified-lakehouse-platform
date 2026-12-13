@@ -1,8 +1,9 @@
 {#-
   gold.orders -- one row per order, enriched with its items and payments.
 
-  The table GR1 Listing 4.2 queries, federated against the live users table, and the one
-  section 4.3 partitions: days(created_at), bucket(16, region).
+  GR1 Listing 4.2 joins this table to the live users table. E2 (A12) selected
+  month(created_at) for new tables. Existing incremental targets retain their layout.
+  Set dbt var orders_gr1_layout to true to reproduce the GR1 baseline on creation.
 
   Incremental MERGE (ADR 0003): an order is rebuilt when the order itself, any of its
   items, or any of its payments changed since the last build. All three live in MySQL
@@ -16,7 +17,8 @@
     materialized='incremental',
     incremental_strategy='merge',
     unique_key='order_id',
-    properties={"partitioning": "ARRAY['day(created_at)', 'bucket(region, 16)']"}
+    properties={"partitioning": ("ARRAY['day(created_at)', 'bucket(region, 16)']"
+        if var('orders_gr1_layout', false) else "ARRAY['month(created_at)']")}
 ) }}
 
 {%- set since -%}
