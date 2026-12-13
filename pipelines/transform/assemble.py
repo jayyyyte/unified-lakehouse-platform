@@ -233,6 +233,9 @@ def copy_gold() -> list[str]:
     copied = []
     for gold in sorted(DOMAINS.glob("*/gold")):
         domain = gold.parent.name
+        connectors = gold.parent / "connectors"
+        if any(connectors.glob("*.json.in")) and not any(connectors.glob("*.json")):
+            continue  # optional domain, not activated on this installation
         for src in sorted(gold.rglob("*")):
             if not src.is_file() or src.suffix not in (".sql", ".yml", ".yaml"):
                 continue

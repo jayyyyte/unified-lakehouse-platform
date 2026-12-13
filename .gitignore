@@ -18,3 +18,5 @@ experiments/results/*.png
 !docker/.env
 CLAUDE.md
 experiments/results/*.jsonl
+.seed/full/
+domains/jobmarket/connectors/postgres-cdc.json

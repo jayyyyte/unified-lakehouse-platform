@@ -1,0 +1,10 @@
+tags:
+  postgresql.jobmarket.candidates.email: sensitive
+  postgresql.jobmarket.job_postings.description: public
+projections:
+  open_roles:
+    title: job_postings.title
+    description: job_postings.description
+    company_name: companies.name
+    is_open: job_postings.is_open
+    priority: job_postings.priority

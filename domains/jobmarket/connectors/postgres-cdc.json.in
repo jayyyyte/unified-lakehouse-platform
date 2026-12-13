@@ -1,0 +1,24 @@
+{
+  "name": "mosaic-jobmarket-cdc",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "cdc",
+    "database.password": "cdcpw",
+    "database.dbname": "ecommerce_md",
+    "topic.prefix": "mosaic.jobs",
+    "plugin.name": "pgoutput",
+    "slot.name": "mosaic_jobs_slot",
+    "publication.name": "mosaic_jobs_pub",
+    "publication.autocreate.mode": "filtered",
+    "schema.include.list": "jobmarket",
+    "table.include.list": "jobmarket.companies,jobmarket.job_postings,jobmarket.candidates,jobmarket.applications,jobmarket.job_status_events,jobmarket.job_heartbeat",
+    "snapshot.mode": "initial",
+    "heartbeat.interval.ms": "30000",
+    "heartbeat.action.query": "INSERT INTO jobmarket.job_heartbeat(ts) VALUES (now())",
+    "column.mask.hash.SHA-256.with.salt.mosaicPiiSalt": "jobmarket.candidates.email",
+    "time.precision.mode": "connect",
+    "decimal.handling.mode": "string"
+  }
+}

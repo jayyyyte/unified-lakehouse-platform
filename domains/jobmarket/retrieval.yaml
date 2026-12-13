@@ -1,0 +1,30 @@
+version: 1
+domain: jobmarket
+entity: {name: posting, key: posting_id}
+channels:
+  sql:
+    dataset: iceberg.gold.open_roles
+    query: SELECT posting_id, priority, is_open, _src_ts FROM iceberg.gold.open_roles
+  ann: {index: role_text}
+  live:
+    query: SELECT id, priority, is_open FROM postgresql.jobmarket.job_postings
+fusion: {depth: 4, rrf_k: 60, decay: exponential}
+datasets:
+  - {id: iceberg.silver.companies, kind: silver, row_timestamp_column: _src_ts, freshness_sla_seconds: 300}
+  - {id: iceberg.silver.job_postings, kind: silver, row_timestamp_column: _src_ts, freshness_sla_seconds: 300}
+  - {id: iceberg.silver.candidates, kind: silver, row_timestamp_column: _src_ts, freshness_sla_seconds: 300}
+  - {id: iceberg.silver.applications, kind: silver, row_timestamp_column: _src_ts, freshness_sla_seconds: 300}
+  - {id: iceberg.silver.job_status_events, kind: silver, row_timestamp_column: _src_ts, freshness_sla_seconds: 300}
+  - {id: iceberg.gold.open_roles, kind: gold, row_timestamp_column: _src_ts, freshness_sla_seconds: 300}
+embeddings:
+  - id: role_text
+    model: sentence-transformers/all-MiniLM-L6-v2
+    dimensions: 384
+    source:
+      dataset: iceberg.gold.open_roles
+      key: posting_id
+      text: [title, description, company_name]
+      eligible: is_open
+      snapshot: [is_open, priority]
+    target: {dataset: postgres.ecommerce_md.jobmarket.role_embeddings}
+    freshness_sla_seconds: 1800
