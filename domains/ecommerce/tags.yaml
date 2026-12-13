@@ -1,0 +1,26 @@
+tags:
+  postgresql.public.users.email: sensitive
+  postgresql.public.users.phone: sensitive
+  mysql.ecommerce_tx.orders.buyer_email: sensitive
+  mysql.ecommerce_tx.orders.buyer_phone: sensitive
+  postgresql.public.products.description: public
+  postgresql.public.categories.name: public
+
+# Explicit column projections, checked against dbt dependencies.
+projections:
+  product_catalog:
+    name: products.name
+    description: products.description
+    category_name: categories.name
+    price: products.price
+    stock_qty: inventory.stock_qty
+  product_sales:
+    name: products.name
+    price: products.price
+    stock_qty: inventory.stock_qty
+  users:
+    region: users.region
+    user_id: users.id
+  orders:
+    order_id: orders.order_id
+    user_id: orders.user_id

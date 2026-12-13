@@ -5,12 +5,8 @@ its masking layers stop at the relational boundary. This is the check that close
 before an index job reads a text column, it asks the tag store whether that column is
 restricted, and refuses if so.
 
-M4 ships the check and wires it into the only caller that exists (the index refresh).
-What M4 does *not* ship is tag propagation along column lineage (M8): today
-platform.column_tags holds only what has been written into it directly, so the guard
-can refuse what it is told about and nothing more. The result says how many tags the
-store knows in total so that an empty store is visible in every run's output rather
-than reading as a clean bill of health. ADR 0006, decision M4-B3.
+Run the propagation job after changes to the source tags or dbt projections.
+An empty store is visible in the refresh output (ADR 0006, M4-B3).
 """
 from __future__ import annotations
 
@@ -34,7 +30,7 @@ class GuardResult:
         if self.blocked:
             cols = ", ".join(f"{c} [{t}, {o}]" for c, t, o in self.blocked)
             return f"REFUSED: restricted column(s) in {self.dataset_id}: {cols}"
-        note = "" if self.tags_known else " (tag store empty: N3 propagation lands in M8)"
+        note = "" if self.tags_known else " (empty tag store: run the tags job)"
         return (f"passed: {len(self.checked_columns)} column(s) of {self.dataset_id} carry no "
                 f"restricted tag; {self.tags_known} tag(s) known{note}")
 
