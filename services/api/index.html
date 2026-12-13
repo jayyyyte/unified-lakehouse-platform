@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MOSAIC · Freshness</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2313544a'/%3E%3Cpath d='M7 24V8L16 18L25 8V24' stroke='white' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<style>
+body{font:16px/1.55 system-ui;color:#152e38;background:#f8faf8;margin:4vh auto;padding:0 5%;max-width:1120px}
+h1{letter-spacing:-.045em;font-size:2.5rem;margin:.25em 0}small{color:#436760;font-weight:bold;letter-spacing:.15em}
+section{overflow:auto}table{width:100%;border-collapse:collapse;font-size:.88rem;white-space:nowrap}
+th,td{text-align:left;border-bottom:1px solid #d5e1dd;padding:.65em}th{color:#42635e}
+form{display:flex;gap:.6em;flex-wrap:wrap}input,select,button{font:inherit;padding:.55em;border:1px solid #aec2bd;border-radius:5px}
+input{flex:1}button{background:#13544a;color:white;cursor:pointer}button:disabled{opacity:.65}
+.idle,.fresh{color:#10634b}.stalled,.unproven{color:#a34216}a{color:#165d58}
+</style>
+<small>MOSAIC / LOCAL CONSOLE</small><h1>Dataset freshness</h1>
+<p id="status">Loading observations…</p><section><table><thead><tr><th>Dataset<th>State<th>Last change · UTC<th>Complete through · UTC<th>Sampled · UTC<th>SLA</tr></thead><tbody id="rows"></tbody></table></section>
+<p><a href="/watermarks">Inspect connector offsets and upstream evidence</a></p>
+<h2>Compare rankings</h2><form><input name="text" aria-label="Search" value="waterproof hiking backpack" required>
+<select name="policy" aria-label="Fusion policy"><option>freshness_weighted</option><option>rrf</option><option>post_filter</option></select>
+<button>Search</button></form><p id="note" role="status"></p><section><table id="hits"></table></section>
+<script>
+const el=id=>document.getElementById(id)
+function row(table,values){const tr=table.insertRow(); for(const v of values)tr.insertCell().textContent=v;return tr}
+const stamp=x=>x?new Date(x).toISOString().slice(0,19).replace('T',' '):'—'
+async function update(){
+ const data=await (await fetch('/freshness')).json()
+ el('rows').replaceChildren()
+ for(const d of data)row(el('rows'),[d.dataset,d.state,stamp(d.watermark_ts),stamp(d.complete_through),stamp(d.observed_at),d.sla+' s']).cells[1].className=d.state
+ el('status').textContent=data.length+' datasets · '+data.filter(d=>['stalled','unproven'].includes(d.state)).length+' need attention · Registry read '+new Date().toLocaleTimeString()
+}
+update();setInterval(update,30000)
+document.querySelector('form').onsubmit=async e=>{
+ e.preventDefault();const btn=e.target.querySelector('button');btn.disabled=true;el('note').textContent='Searching…'
+ try{const r=await fetch('/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(e.target)))})
+ const data=await r.json();if(!r.ok)throw Error(data.error)
+ const table=el('hits');table.replaceChildren();row(table,['Rank','Key','Score','SQL weight','ANN weight'])
+ data.hits.forEach((h,i)=>row(table,[i+1,h.key,h.score.toFixed(5),...['sql','ann'].map(k=>h.channels[k]?.weight.toFixed(3)??'—')]))
+ el('note').textContent=data.hits.length+' results'}catch(err){el('note').textContent=err.message}finally{btn.disabled=false}
+}
+</script></html>
