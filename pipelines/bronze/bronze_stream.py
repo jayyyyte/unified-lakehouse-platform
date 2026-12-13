@@ -73,9 +73,19 @@ USING iceberg
 PARTITIONED BY (topic, days(_src_ts))
 TBLPROPERTIES (
     'format-version' = '2',
-    'write.parquet.compression-codec' = 'zstd'
+    'write.parquet.compression-codec' = 'zstd',
+    'write.metadata.delete-after-commit.enabled' = 'true',
+    'write.metadata.previous-versions-max' = '10'
 )
 """
+# Metadata cleanup. Every micro-batch is an Iceberg commit, and every commit writes a new
+# metadata.json that carries the whole snapshot list, so keeping every old version grows
+# as N^2: 4,146 commits had left 10.8 GB of metadata beside 98 MB of data (2026-12-01).
+# NessieCatalog creates tables with table-default delete-after-commit=false (old files
+# may back other Nessie branches or historical commits); MOSAIC has only `main` and reads
+# no Nessie history, so only the last 10 versions are kept. This deletes old metadata.json
+# files only: snapshots, and with them FOR VERSION/TIMESTAMP AS OF, are untouched
+# (gc.enabled stays false). Applies on CREATE only; the live table was ALTERed by hand.
 COLUMNS = ["event_id", "topic", "source_table", "op", "record_key", "envelope",
            "kafka_partition", "kafka_offset", "kafka_ts", "_src_ts", "_ingest_ts"]
 
