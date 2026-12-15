@@ -99,7 +99,7 @@ def _latest(path: Path, kind: str) -> dict | None:
 
 
 def _workload(domain: str):
-    """Captured tables minus the connector's own heartbeat relation, and the heartbeat."""
+    """Captured tables minus the connectors' heartbeat relations, and those heartbeat relations."""
     captured = topology(domain)
     heartbeats = {_heartbeat_relation(config) for _, config in load_connectors(domain)}
     work = [c for c in captured if c.relation not in heartbeats]

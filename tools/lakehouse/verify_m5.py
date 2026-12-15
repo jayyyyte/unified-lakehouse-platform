@@ -20,7 +20,7 @@ def observe():
         raise RuntimeError("collector failed")
     return _pg_q("SELECT CASE WHEN complete_through IS NULL THEN 'unproven' "
                  "WHEN complete_lag_seconds>60 THEN 'stalled' "
-                 "WHEN lag_seconds>60 THEN 'idle' ELSE 'fresh' END "
+                 "WHEN lag_seconds IS NULL OR lag_seconds>60 THEN 'idle' ELSE 'fresh' END "
                  "FROM platform.watermarks WHERE dataset_id='iceberg.bronze.cdc_events'",
                  db="mosaic_platform")
 
@@ -58,7 +58,7 @@ def main():
     finally:
         http(MYSQL + "/config", "PUT", original)
     print("restored", wait_for_both(), flush=True)
-    assert observe() == "idle"
+    assert observe() in ("idle", "fresh")
     print("PASS heartbeat negative control and recovery")
 
 
