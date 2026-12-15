@@ -3,7 +3,25 @@
 **Ghi chép theo ngày và theo milestone: đã xây gì, kiểm chứng thế nào, và mỗi lần chạy thực sự đo
 được gì.**
 
-Last updated: 2026-12-13 · M0–M4 và các lần đo tiếp theo
+Last updated: 2026-12-15 · M0–M8 + Review & Hardening
+
+### 2026-12-15 · Review & Hardening chuỗi commit 14/12 (`50dd831`..`6c82b4e`)
+
+- Rà soát 16 commit từ `50dd831` đến `6c82b4e` (chi tiết và các quyết định kỹ thuật nằm ở
+  [REVIEW-2026-12-15.md](REVIEW-2026-12-15.md)).
+- **Fusion & E4:** tách *hard veto* (`not eligible` → trọng số ANN = 0) khỏi *soft decay*
+  (`eligible and changed` → suy giảm mượt theo `(changed_at − refreshed_at) / SLA_ann`, cập nhật
+  [ADR 0010](adr/0010-m6-retrieval-and-fusion.md)); sửa `e4_fusion.py` chỉ restore khi `UPDATE`
+  thực sự thay đổi dòng và refresh lại embedding sau restore để E4 idempotent.
+- **Governance (`propagate.py`):** đồng bộ đầy đủ (xoá cạnh/tag cũ theo phạm vi domain rồi tính lại
+  toàn bộ `propagated` trong một transaction) và đổi kiểm tra âm 3-hop cứng sang duyệt đồ thị ngược.
+- **API, Freshness, Maintenance & Benchmarks:** sửa parse path + whitelist policy + chặn `bool` ở
+  `services/api/__main__.py`, thêm lock khi nạp `Encoder`, sửa env vars chết ở `docker/compose.yaml`,
+  sửa SQL `NULL` trong `verify_m5.py`, không cache `complete_through=None` và resolve dbt `sources`
+  trong `collect_table.py`, cố định mốc `cutoff` UTC & dọn bảng `--trial` trong `maintain.py`, tự
+  `DROP TABLE` bảng tạm trong `e2_lakehouse.py`.
+- **Tài liệu & kiểm thử:** đồng bộ bảng trạng thái trong `PROBLEM.md` và `RUNBOOK.md`, mở rộng bộ
+  unit test trong `tests/test_freshness.py` (L3 abstraction gate và `py_compile` đều pass).
 
 ### 2026-12-13 · Phiên full độc lập
 

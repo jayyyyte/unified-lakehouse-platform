@@ -68,8 +68,9 @@ kích hoạt cấu hình từ bản mẫu .json.in, cập nhật connector, rest
 chạy thử đóng tin và mở lại. Tệp .json sinh ra chỉ dùng trên máy đã triển khai.
 Giữ nó khi dùng lại cùng volume. `python mosaic.py tags --domain jobmarket`
 lan truyền tag qua cột Silver đã sinh và các phép chiếu Gold khai báo rõ.
-Kiểm tra lại mappings sau khi đổi SQL. Job chỉ bổ sung cạnh và tag, không
-tự gỡ tag cũ.
+Kiểm tra lại mappings sau khi đổi SQL. Job đồng bộ lại cạnh lineage và tag khai báo
+của riêng domain đó trong một transaction rồi tính lại toàn bộ tag lan truyền
+(không ảnh hưởng domain khác và không để sót tag/cạnh cũ).
 
 ## Đo tải
 

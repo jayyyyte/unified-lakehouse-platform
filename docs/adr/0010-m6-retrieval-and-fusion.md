@@ -11,9 +11,16 @@ trên văn bản. Đây là mô hình thí điểm cho stockout. Chưa đo thay 
 RRF cộng 1/(60 + hạng) trên từng kênh. Post-filter lấy cùng danh sách và
 lọc bằng điều kiện sống, bù từ phần sau. Freshness-weighted nhân từng số hạng
 với trọng số. Tuổi x bằng (now − complete_through) / SLA. Khi thiếu bằng chứng
-thì trọng số bằng 0. Khi SQL còn trong SLA và thực thể đã thay đổi sau
-`refreshed_at` hoặc không còn hợp lệ, bỏ đóng góp ANN cho thực thể đó.
-Kết quả giải thích hạng, trọng số, tuổi và tín hiệu thay đổi của từng kênh.
+thì trọng số bằng 0. Khi SQL còn trong SLA:
+- Nếu thực thể **không còn hợp lệ** (`not eligible`), bỏ hoàn toàn đóng góp ANN
+  (trọng số bằng 0 — *hard veto* chặn lỗi L0 stale hit).
+- Nếu thực thể **vẫn hợp lệ** nhưng đã thay đổi sau `refreshed_at` (`changed`),
+  chỉ **suy giảm mềm** (*soft decay*) theo độ trễ `(changed_at − refreshed_at) / SLA_ann`
+  (cập nhật 2026-12-15, xem [REVIEW-2026-12-15](../REVIEW-2026-12-15.md)) thay vì
+  đặt về 0, tránh phạt mất hạng ngữ nghĩa của các sản phẩm bán chạy khi tồn kho
+  hoặc giá vừa cập nhật nhẹ.
+
+Kết quả giải thích hạng, trọng số, tuổi, tính hợp lệ và tín hiệu thay đổi của từng kênh.
 
 Lượt đầu dùng exp(−x) từ thời điểm 0 làm giảm nDCG khi nguồn đứng yên do
 hai kênh có SLA khác nhau. [Kết quả đầu](../../experiments/results/e4_fusion_report.md).

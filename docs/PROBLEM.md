@@ -245,8 +245,9 @@ bất biến. Dòng RAG đáng chú ý nhất: đây là dạng ứng dụng đa
    §1.2).
 
 Cả hai cách chỉ thuyết phục được khi có **con số**: stale-hit rate@10 giảm mà nDCG@10 không giảm, đo so
-với oracle trên dữ liệu của chính họ. Con số đó là kết quả của E4, sau M5 và M6. **Cho tới lúc đó, giá
-trị của phần B mới là luận điểm, chưa phải bằng chứng.**
+với oracle trên dữ liệu của chính họ. Phiên thí điểm E4 ([e4_grace_report.md](../experiments/results/e4_grace_report.md))
+đã cho bằng chứng bước đầu trên 3 truy vấn stockout; vẫn cần mở rộng sang tập truy vấn độc lập và nhánh thay đổi
+giá ([ADR 0010](adr/0010-m6-retrieval-and-fusion.md)) trước khi khẳng định tổng quát.
 
 ### Với đồ án, "sản phẩm cuối" được đánh giá bằng gì
 
@@ -254,9 +255,9 @@ Không phải bằng việc có bán được hay không, mà bằng ba điều 
 
 | Điều cần chứng minh | Phép thử | Trạng thái |
 |---|---|---|
-| Hệ thống chạy thật, end-to-end | M1–M4, `python mosaic.py doctor` | done, verified |
-| Lỗi tái hiện được, và bản sửa **đo được** là có hiệu quả | `stockout` (đã có); E4 (chưa có) | nửa đầu xong |
-| Đây là nền tảng, không phải code viết riêng cho một bài toán | `check-abstraction`, `test-domain --domain jobmarket` | chưa xong (L3) |
+| Hệ thống chạy thật, end-to-end | M1–M5, `python mosaic.py doctor`, `python mosaic.py freshness` | done, verified |
+| Lỗi tái hiện được, và bản sửa **đo được** là có hiệu quả | `stockout` + `python mosaic.py e4` ([e4_grace_report.md](../experiments/results/e4_grace_report.md)) | pilot done (cần mở rộng tập đo ngoài tập hiệu chỉnh) |
+| Đây là nền tảng, không phải code viết riêng cho một bài toán | `check-abstraction`, `test-domain --domain jobmarket` | done, verified (L3) |
 
 ---
 

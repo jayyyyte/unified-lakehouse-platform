@@ -20,7 +20,9 @@ from mosaic_platform.freshness.__main__ import state, history
 import mosaic
 from mosaic_platform.freshness import collect_cdc, collect_table
 from mosaic_platform.freshness.collect_vector import before_rewrites
-from mosaic_platform.retrieval.fusion import decay, fuse
+from mosaic_platform.governance import propagate as gov_propagate
+from mosaic_platform.retrieval import __main__ as retrieval_main
+from mosaic_platform.retrieval.fusion import decay, entity_penalty, fuse
 from mosaic_platform.spec.retrieval_spec import load
 from experiments.e4_fusion import ndcg
 
@@ -111,6 +113,120 @@ class Watermarks(unittest.TestCase):
         self.assertEqual(ndcg([], [1]), 0)
         self.assertEqual(ndcg([1, 2], [1, 2]), 1)
         self.assertLess(ndcg([2, 1], [1, 2]), 1)
+
+    def test_soft_decay_vs_hard_veto(self):
+        t0 = dt.datetime(2026, 12, 15, 10, 0, tzinfo=dt.timezone.utc)
+        t_recent = t0 + dt.timedelta(seconds=30)
+        t_old = t0 + dt.timedelta(seconds=3600)
+        facts = {1: (False, t_recent), 2: (True, t_recent), 3: (True, t0)}
+        rows = fuse([], [(1, t0), (2, t0), (3, t0)], facts, {"sql": 0.1, "ann": 0.2},
+                    policy="freshness_weighted", kind="exponential", k=60, limit=10, ann_sla=1800)
+        by_key = {r["key"]: r for r in rows}
+        self.assertNotIn(1, by_key)
+        self.assertIn(2, by_key)
+        self.assertIn(3, by_key)
+        w2 = by_key[2]["channels"]["ann"]["weight"]
+        w3 = by_key[3]["channels"]["ann"]["weight"]
+        self.assertTrue(0.95 < w2 < w3 == 1.0)
+        self.assertEqual(entity_penalty("linear", t_old, t0, 1800), 0.1)
+        self.assertEqual(entity_penalty("step", t_recent, t0, 1800), 1.0)
+        self.assertEqual(entity_penalty("step", t_old, t0, 1800), 0.5)
+        self.assertEqual(entity_penalty("exponential", 2, 1, None), 0.5)
+
+    def test_unproven_anchor_not_reused_and_source_parent_resolved(self):
+        conn, write = Mock(), Mock()
+        start = dt.datetime.now(dt.timezone.utc)
+        conn.execute.return_value.fetchone.return_value = (start, None, None, "123", {})
+        ds = SimpleNamespace(id="c.s.t", kind="silver", row_timestamp_column="_src_ts")
+        with patch.object(collect_table, "artifacts",
+                          return_value=({ds.id: start}, {}, {ds.id: "t.a"})), \
+                patch.object(collect_table.db, "trino",
+                             side_effect=[([], [(123, start.isoformat())]), ([], [[start.isoformat()]])]), \
+                patch.object(collect_table, "read", return_value=(start, {"conn": start})) as read:
+            collect_table.collect(conn, {ds.id: ds}, None, {"t.a": "conn"}, set(), write, None)
+        read.assert_called_once()
+        self.assertEqual(write.call_args.args[3], start)
+
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp, patch.object(collect_table, "TARGET", Path(tmp)):
+            manifest = {
+                "sources": {"source.m.b.cdc": {"database": "iceberg", "schema": "bronze",
+                                               "identifier": "cdc_events"}},
+                "nodes": {"m": {"resource_type": "model", "database": "iceberg", "schema": "gold",
+                                "alias": "g", "raw_code": "", "depends_on": {"nodes": ["source.m.b.cdc"]}}},
+            }
+            Path(tmp, "manifest.json").write_text(json.dumps(manifest))
+            Path(tmp, "run_results.json").write_text(json.dumps({"results": []}))
+            _, parents, _ = collect_table.artifacts()
+            self.assertEqual(parents["iceberg.gold.g"], ["iceberg.bronze.cdc_events"])
+
+    def test_governance_roots_and_domain_sync(self):
+        graph = {
+            ("src.a", "c1", "iceberg.bronze.cdc_events", "t.a.c1"),
+            ("iceberg.bronze.cdc_events", "t.a.c1", "iceberg.silver.a", "c1"),
+            ("iceberg.silver.a", "c1", "iceberg.gold.mid", "x"),
+            ("src.b", "c2", "iceberg.gold.mid", "x"),
+            ("iceberg.gold.mid", "x", "iceberg.gold.final", "y"),
+        }
+        self.assertEqual(gov_propagate.roots_of(graph, ("iceberg.gold.final", "y")),
+                         [("src.a", "c1"), ("src.b", "c2")])
+        self.assertEqual(gov_propagate.roots_of(graph, ("iceberg.gold.final", "missing")), [])
+
+        conn = Mock()
+        cur = Mock()
+        conn.cursor.return_value = contextlib.nullcontext(cur)
+        gov_propagate.sync(conn, graph, [("src.a", "c1", "sensitive")],
+                           {"src.a", "iceberg.silver.a"}, {"t.a"})
+        sqls = [call.args[0] for call in cur.execute.call_args_list]
+        self.assertTrue(any("DELETE FROM platform.column_lineage" in s for s in sqls))
+        self.assertTrue(any("origin = 'declared'" in s for s in sqls))
+        self.assertTrue(any("origin = 'propagated'" in s for s in sqls))
+        conn.execute.assert_called_once()
+
+    def test_retrieval_null_score_and_api_validation(self):
+        rows = [(1, None, True), (2, 10, True), (3, 25, True)]
+        ordered = [r[0] for r in sorted(rows, key=retrieval_main._rank_key)]
+        self.assertEqual(ordered, [3, 2, 1])
+
+        api_spec = importlib.util.spec_from_file_location("mosaic_api_test",
+                                                          ROOT / "services/api/__main__.py")
+        api_mod = importlib.util.module_from_spec(api_spec)
+        api_spec.loader.exec_module(api_mod)
+
+        def invoke(method, path, payload=None, headers=None):
+            h = api_mod.Handler.__new__(api_mod.Handler)
+            h.path = path
+            body = json.dumps(payload).encode() if payload is not None else b""
+            hdr = {"Content-Type": "application/json", "Content-Length": str(len(body))}
+            if headers:
+                hdr.update(headers)
+            class _Headers(dict):
+                def get_content_type(self):
+                    return self.get("Content-Type", "")
+            h.headers = _Headers(hdr)
+            h.rfile = io.BytesIO(body)
+            sent = []
+            h.send = lambda status, data, mime="application/json": sent.append((status, data, mime))
+            getattr(h, f"do_{method}")()
+            return sent[0]
+
+        with patch.object(api_mod, "fetch") as mock_fetch:
+            status, data, _ = invoke("POST", "/query?x=1", {"text": "tent", "policy": "oracle"})
+            self.assertEqual(status, 400)
+            self.assertIn("invalid policy", data["error"])
+            mock_fetch.assert_not_called()
+
+        with patch.object(api_mod.db, "pg") as mock_pg:
+            status, data, _ = invoke("POST", "/stockout", {"product_id": True},
+                                     {"X-Mosaic-Demo": "stockout"})
+            self.assertEqual(status, 400)
+            mock_pg.assert_not_called()
+
+            mock_pg.return_value = contextlib.nullcontext(Mock())
+            with patch.object(api_mod, "report", return_value=[{"dataset": "x", "detail": {}}]):
+                status, data, _ = invoke("GET", "/freshness?ts=123")
+                self.assertEqual(status, 200)
+                self.assertEqual(data, [{"dataset": "x"}])
 
 
 class Preflight(unittest.TestCase):
