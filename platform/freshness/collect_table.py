@@ -14,9 +14,13 @@ def artifacts():
     def load(name):
         path = TARGET / (name + ".json")
         return json.loads(path.read_text()) if path.exists() else {}
-    nodes = load("manifest").get("nodes", {})
+    manifest = load("manifest")
+    nodes = manifest.get("nodes", {})
+    sources = {uid: f"{s['database']}.{s['schema']}.{s.get('identifier') or s.get('name')}"
+               for uid, s in manifest.get("sources", {}).items()}
     models = {uid: f"{n['database']}.{n['schema']}.{n['alias']}"
               for uid, n in nodes.items() if n["resource_type"] == "model"}
+    lookup = {**sources, **models}
     starts = {models[r["unique_id"]]: db.parse_ts(t["started_at"])
               for r in load("run_results").get("results", [])
               if r["status"] == "success" and r["unique_id"] in models
@@ -24,7 +28,7 @@ def artifacts():
     parents, topics = {}, {}
     for uid, ds in models.items():
         node = nodes[uid]
-        parents[ds] = [models.get(p, p) for p in node["depends_on"]["nodes"]]
+        parents[ds] = [lookup.get(p, p) for p in node["depends_on"]["nodes"]]
         match = re.search(r"<-\s+([\w.]+)", node["raw_code"])
         if match:
             topics[ds] = match.group(1)
@@ -41,7 +45,7 @@ def collect(conn, tables, bronze, topics, beats, record, history):
         old = conn.execute("SELECT anchor_ts, watermark_ts, complete_through, source_position, "
                            "detail FROM platform.watermarks WHERE dataset_id=%s", (key,)).fetchone()
         anchor = starts.get(key)
-        if old and old[0] and (not anchor or old[0] >= anchor):
+        if old and old[0] and old[2] is not None and (not anchor or old[0] >= anchor):
             record(conn, ds, old[1], old[2], old[0], old[3], old[4])
             return
         cat, schema, table = key.split(".")

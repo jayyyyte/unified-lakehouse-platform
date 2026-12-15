@@ -2,7 +2,7 @@
 import argparse
 import datetime as dt
 import json
-from functools import lru_cache
+import threading
 
 from embeddings.ann import _search_sql, _set_path
 from embeddings.model import Encoder, to_pgvector
@@ -11,7 +11,24 @@ from mosaic_platform.runtime import db
 from mosaic_platform.spec.retrieval_spec import load
 from .fusion import fuse
 
-encoder = lru_cache(maxsize=2)(Encoder)
+_ENCODER_LOCK = threading.Lock()
+_ENCODERS = {}
+
+
+def encoder(model, dimensions):
+    key = (model, dimensions)
+    with _ENCODER_LOCK:
+        inst = _ENCODERS.get(key)
+        if inst is None:
+            if len(_ENCODERS) >= 2:
+                _ENCODERS.pop(next(iter(_ENCODERS)))
+            inst = Encoder(model, dimensions)
+            _ENCODERS[key] = inst
+        return inst
+
+
+def _rank_key(row):
+    return (row[1] is None, -(float(row[1]) if row[1] is not None else 0.0), row[0])
 
 
 def fetch(spec, text, *, oracle=False, post_filter=False):
@@ -36,8 +53,7 @@ def fetch(spec, text, *, oracle=False, post_filter=False):
                        f"ORDER BY value_ DESC, id LIMIT {depth}) "
                        f"SELECT * FROM ranked UNION SELECT * FROM facts WHERE id IN ({keys})")
     facts = {key: (ok, db.parse_ts(ts)) for key, _, ok, ts in rows}
-    ranked = [(r[0], None) for r in sorted((r for r in rows if r[2]),
-                                         key=lambda r: (-float(r[1]), r[0]))[:depth]]
+    ranked = [(r[0], None) for r in sorted((r for r in rows if r[2]), key=_rank_key)[:depth]]
     ids = {"sql": ch["sql"]["dataset"], "ann": ix.target.id}
     with db.pg(db.PLATFORM_DB) as conn:
         wm = {key: (proof, sla) for key, proof, sla in conn.execute(
@@ -45,16 +61,16 @@ def fetch(spec, text, *, oracle=False, post_filter=False):
             "FROM platform.watermarks JOIN platform.datasets USING(dataset_id) "
             "WHERE dataset_id=ANY(%s)", (list(ids.values()),))}
     now = dt.datetime.now(dt.timezone.utc)
-    ages = {}
+    ages, slas = {}, {}
     for channel, name in ids.items():
         proof, sla = wm.get(name, (None, None))
+        slas[channel] = sla
         ages[channel] = max(0, (now - proof).total_seconds()) / sla if proof and sla else None
     live = None
     if oracle or post_filter:
         _, live_rows = db.trino(ch["live"]["query"])
-        live = [r[0] for r in sorted((r for r in live_rows if r[2]),
-                                     key=lambda r: (-float(r[1]), r[0]))]
-    return dict(sql=ranked, ann=ann, facts=facts, ages=ages, live=live, exact=exact)
+        live = [r[0] for r in sorted((r for r in live_rows if r[2]), key=_rank_key)]
+    return dict(sql=ranked, ann=ann, facts=facts, ages=ages, slas=slas, live=live, exact=exact)
 
 
 def rank(spec, data, policy, limit=10, decay=None):
@@ -66,7 +82,8 @@ def rank(spec, data, policy, limit=10, decay=None):
         ann = [r for r in data["exact"] if r[0] in live][:cfg["depth"]]
         policy = "rrf"
     return fuse(sql, ann, data["facts"], data["ages"], policy=policy, limit=limit,
-                k=cfg["rrf_k"], kind=decay or cfg["decay"], live=live)
+                k=cfg["rrf_k"], kind=decay or cfg["decay"], live=live,
+                ann_sla=(data.get("slas") or {}).get("ann"))
 
 
 def main():

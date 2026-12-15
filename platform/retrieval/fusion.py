@@ -16,22 +16,40 @@ def decay(kind, age):
     raise ValueError(kind)
 
 
-def fuse(sql, ann, facts, ages, *, policy, kind, k, limit, live=None):
+def entity_penalty(kind, changed_at, stamp, ann_sla=None):
+    """Soft attenuation for an entity that changed after refresh while remaining eligible."""
+    if hasattr(changed_at, "tzinfo") and hasattr(stamp, "tzinfo") and ann_sla:
+        lag_sla = max(0.0, (changed_at - stamp).total_seconds()) / ann_sla
+        if kind == "exponential":
+            return math.exp(-lag_sla)
+        if kind == "linear":
+            return max(0.1, 1.0 - lag_sla)
+        if kind == "step":
+            return 1.0 if lag_sla <= 1.0 else 0.5
+        raise ValueError(kind)
+    return 0.5
+
+
+def fuse(sql, ann, facts, ages, *, policy, kind, k, limit, live=None, ann_sla=None):
     if policy not in ("rrf", "post_filter", "freshness_weighted"):
         raise ValueError(policy)
     scores, reasons = {}, {}
     for channel, rows in (("sql", sql), ("ann", ann)):
         for rank, (key, stamp) in enumerate(rows, 1):
             eligible, changed_at = facts.get(key, (False, None))
-            changed = bool(channel == "ann" and changed_at and changed_at > stamp)
+            changed = bool(channel == "ann" and changed_at is not None
+                           and stamp is not None and changed_at > stamp)
             weight = 1.0
             if policy == "freshness_weighted":
                 weight = decay(kind, ages[channel])
                 if channel == "ann" and ages["sql"] is not None and ages["sql"] <= 1:
-                    if not eligible or changed:
+                    if not eligible:
                         weight = 0.0
+                    elif changed:
+                        weight *= entity_penalty(kind, changed_at, stamp, ann_sla)
             reasons.setdefault(key, {})[channel] = dict(rank=rank, age_sla=ages[channel],
-                                                       changed=changed, weight=weight)
+                                                       eligible=eligible, changed=changed,
+                                                       weight=weight)
             if weight:
                 scores[key] = scores.get(key, 0.0) + weight / (k + rank)
     keys = sorted(scores, key=lambda key: (-scores[key], key))
