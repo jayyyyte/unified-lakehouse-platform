@@ -445,8 +445,9 @@ services:
       trino: {condition: service_healthy}
     environment:
       <<: *common-env
-      MOSAIC_PLATFORM_DSN: postgresql://cdc:cdcpw@postgres:5432/mosaic_platform
-      MOSAIC_TRINO_URL: http://trino:8080
+      MOSAIC_TRINO_HOST: trino
+      MOSAIC_TRINO_PORT: "8080"
+      MOSAIC_PG_HOST: postgres
       MOSAIC_CONNECT_URL: http://kafka-connect:8083
       MOSAIC_DOMAINS_DIR: /opt/mosaic/domains
     volumes:

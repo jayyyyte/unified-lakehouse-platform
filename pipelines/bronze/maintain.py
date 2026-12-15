@@ -31,30 +31,35 @@ def maintain(spark, table, expire=False, trial=False):
         print(table, proc, rows, flush=True)
 
     before = metrics()
-    snap = run(f"SELECT snapshot_id FROM {name}.snapshots ORDER BY committed_at DESC LIMIT 1").first()
+    snap = run(f"SELECT snapshot_id, committed_at FROM {name}.snapshots "
+               "ORDER BY committed_at DESC LIMIT 1").first()
     if not snap:
         return
-    count = run(f"SELECT count(*) FROM {name} VERSION AS OF {snap[0]}").first()[0]
+    snap_id, committed_at = snap[0], snap[1]
+    if committed_at.tzinfo is None:
+        committed_at = committed_at.replace(tzinfo=dt.timezone.utc)
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=0 if trial else 7)
+    if expire:
+        require_main()
+        if not trial and committed_at < cutoff:
+            raise RuntimeError("Refresh this table before expiring old snapshots")
+    count = run(f"SELECT count(*) FROM {name} VERSION AS OF {snap_id}").first()[0]
     if table.startswith("bronze.") or trial:
         call("rewrite_data_files", ", options => map('min-input-files','2',"
              "'max-concurrent-file-group-rewrites','1')")
     call("rewrite_manifests")
     if expire:
-        require_main()
-        if not trial and run(f"SELECT committed_at FROM {name}.snapshots "
-                             f"WHERE snapshot_id={snap[0]}").first()[0] < dt.datetime.utcnow() - dt.timedelta(days=7):
-            raise RuntimeError("Refresh this table before expiring old snapshots")
-        cutoff = dt.datetime.utcnow() - dt.timedelta(days=0 if trial else 7)
+        cutoff_sql = cutoff.strftime("%Y-%m-%d %H:%M:%S.%f")
         run(f"ALTER TABLE {name} SET TBLPROPERTIES ('gc.enabled'='true')")
         try:
-            call("expire_snapshots", f", older_than => TIMESTAMP '{cutoff}', retain_last => 2")
+            call("expire_snapshots", f", older_than => TIMESTAMP '{cutoff_sql}', retain_last => 2")
         finally:
             run(f"ALTER TABLE {name} SET TBLPROPERTIES ('gc.enabled'='false')")
     after = metrics()
     if trial:
         assert run(f"SELECT count(*) FROM {name}").first()[0] == count
     else:
-        assert run(f"SELECT count(*) FROM {name} VERSION AS OF {snap[0]}").first()[0] == count
+        assert run(f"SELECT count(*) FROM {name} VERSION AS OF {snap_id}").first()[0] == count
     print(f"{table} files/manifests/snapshots {before} -> {after}, rows={count}", flush=True)
 
 
@@ -71,9 +76,12 @@ def main():
             require_main()
             table = "bronze.maintenance_trial_" + uuid.uuid4().hex[:12]
             spark.sql(f"CREATE TABLE iceberg.{table} (n int) USING iceberg")
-            for n in range(5):
-                spark.sql(f"INSERT INTO iceberg.{table} VALUES ({n})")
-            maintain(spark, table, expire=True, trial=True)
+            try:
+                for n in range(5):
+                    spark.sql(f"INSERT INTO iceberg.{table} VALUES ({n})")
+                maintain(spark, table, expire=True, trial=True)
+            finally:
+                spark.sql(f"DROP TABLE IF EXISTS iceberg.{table}")
         else:
             for table in args.tables:
                 maintain(spark, table, args.expire)

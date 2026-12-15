@@ -11,6 +11,9 @@ from mosaic_platform.retrieval.__main__ import fetch, rank
 from mosaic_platform.spec.retrieval_spec import load
 
 
+VALID_POLICIES = ("rrf", "post_filter", "freshness_weighted")
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, data, mime="application/json"):
         body = data if isinstance(data, bytes) else json.dumps(data, default=str).encode()
@@ -22,18 +25,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/":
+        path = urlparse(self.path).path
+        if path == "/":
             return self.send(200, Path(__file__).with_name("index.html").read_bytes(), "text/html")
-        if self.path in ("/watermarks", "/freshness"):
+        if path in ("/watermarks", "/freshness"):
             with db.pg(db.PLATFORM_DB) as conn:
                 rows = report(conn)
-            if self.path == "/freshness":
+            if path == "/freshness":
                 for row in rows:
                     row.pop("detail")
             return self.send(200, rows)
         self.send(404, {"error": "unknown endpoint"})
 
     def do_POST(self):
+        path = urlparse(self.path).path
         if self.headers.get_content_type() != "application/json":
             return self.send(415, {"error": "JSON required"})
         origin = self.headers.get("Origin")
@@ -46,21 +51,26 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("expected object")
-            if self.path == "/query":
+            if path == "/query":
                 domain = body.get("domain", "ecommerce")
                 if not isinstance(domain, str) or not domain.isidentifier():
                     raise ValueError("invalid domain")
                 text = body["text"]
                 if not isinstance(text, str) or not text.strip():
                     raise ValueError("text required")
-                spec = load(DOMAINS_DIR, domain)
                 policy = body.get("policy", "freshness_weighted")
+                if policy not in VALID_POLICIES:
+                    raise ValueError(f"invalid policy: {policy}")
+                spec = load(DOMAINS_DIR, domain)
                 data = fetch(spec, text, post_filter=policy == "post_filter")
                 return self.send(200, {"ages": data["ages"], "hits": rank(spec, data, policy)})
-            if self.path == "/stockout":
+            if path == "/stockout":
                 if self.headers.get("X-Mosaic-Demo") != "stockout":
                     return self.send(403, {"error": "requires X-Mosaic-Demo header"})
-                key = int(body["product_id"])
+                raw_id = body["product_id"]
+                if isinstance(raw_id, bool):
+                    raise ValueError("invalid product_id")
+                key = int(raw_id)
                 with db.pg("ecommerce_md") as conn:
                     row = conn.execute("SELECT stock_qty FROM inventory WHERE product_id=%s "
                                        "FOR UPDATE", (key,)).fetchone()
@@ -77,4 +87,5 @@ class Handler(BaseHTTPRequestHandler):
             self.send(500, {"error": "query failed, check service logs"})
 
 
-ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
