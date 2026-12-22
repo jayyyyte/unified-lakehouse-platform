@@ -22,9 +22,9 @@ from mosaic_platform.freshness import collect_cdc, collect_table
 from mosaic_platform.freshness.collect_vector import before_rewrites
 from mosaic_platform.governance import propagate as gov_propagate
 from mosaic_platform.retrieval import __main__ as retrieval_main
-from mosaic_platform.retrieval.fusion import decay, entity_penalty, fuse
-from mosaic_platform.spec.retrieval_spec import load
-from experiments.e4_fusion import ndcg
+from mosaic_platform.spec.retrieval_spec import SpecError, load
+from experiments.e4_analyze import ndcg, ndcg_label
+from tools.dbsession import PostgresSession
 
 
 class Watermarks(unittest.TestCase):
@@ -96,42 +96,28 @@ class Watermarks(unittest.TestCase):
             self.assertIn("a.b.c", starts)
             self.assertEqual(topics["a.b.c"], "test.a.b")
 
-    def test_policies(self):
-        def keys(policy):
-            rows = fuse([(2, None)], [(1, 1), (2, 1)], {1: (False, 2), 2: (True, 1)},
-                        {"sql": 0.1, "ann": 0.2}, policy=policy, kind="step", k=60,
-                        limit=10, live={2})
-            return [r["key"] for r in rows]
-        self.assertIn(1, keys("rrf"))
-        self.assertEqual(keys("post_filter"), [2])
-        self.assertEqual(keys("freshness_weighted"), [2])
-        self.assertEqual(decay("linear", 2), 0)
-        self.assertEqual(decay("exponential", 0.8), decay("exponential", 0.1))
-        self.assertLess(decay("exponential", 1.1), 1)
-        self.assertEqual(decay("step", 1.1), 0)
-        self.assertEqual(decay("exponential", None), 0)
+    def test_ndcg(self):
         self.assertEqual(ndcg([], [1]), 0)
         self.assertEqual(ndcg([1, 2], [1, 2]), 1)
         self.assertLess(ndcg([2, 1], [1, 2]), 1)
+        self.assertEqual(ndcg_label([1, 2], {1, 2}), 1)
+        self.assertLess(ndcg_label([9, 1], {1}), 1)
+        self.assertEqual(ndcg_label([1], set()), 0)
 
-    def test_soft_decay_vs_hard_veto(self):
-        t0 = dt.datetime(2026, 12, 15, 10, 0, tzinfo=dt.timezone.utc)
-        t_recent = t0 + dt.timedelta(seconds=30)
-        t_old = t0 + dt.timedelta(seconds=3600)
-        facts = {1: (False, t_recent), 2: (True, t_recent), 3: (True, t0)}
-        rows = fuse([], [(1, t0), (2, t0), (3, t0)], facts, {"sql": 0.1, "ann": 0.2},
-                    policy="freshness_weighted", kind="exponential", k=60, limit=10, ann_sla=1800)
-        by_key = {r["key"]: r for r in rows}
-        self.assertNotIn(1, by_key)
-        self.assertIn(2, by_key)
-        self.assertIn(3, by_key)
-        w2 = by_key[2]["channels"]["ann"]["weight"]
-        w3 = by_key[3]["channels"]["ann"]["weight"]
-        self.assertTrue(0.95 < w2 < w3 == 1.0)
-        self.assertEqual(entity_penalty("linear", t_old, t0, 1800), 0.1)
-        self.assertEqual(entity_penalty("step", t_recent, t0, 1800), 1.0)
-        self.assertEqual(entity_penalty("step", t_old, t0, 1800), 0.5)
-        self.assertEqual(entity_penalty("exponential", 2, 1, None), 0.5)
+    def test_fusion_weights_are_validated(self):
+        import tempfile
+        text = (ROOT / "domains/ecommerce/retrieval.yaml").read_text(encoding="utf-8")
+        for bad in ("{sql: 0, ann: 1}", "{sql: -1}", "{other: 1}", "{sql: true}"):
+            with tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "ecommerce").mkdir()
+                changed = text.replace("weights: {sql: 1.0, ann: 1.0}", "weights: " + bad)
+                self.assertNotEqual(changed, text)
+                Path(tmp, "ecommerce/retrieval.yaml").write_text(changed, encoding="utf-8")
+                with self.assertRaises(SpecError, msg=bad):
+                    load(Path(tmp), "ecommerce")
+
+    def test_reader_does_not_return_command_tags_as_rows(self):
+        self.assertIn("-q", PostgresSession._reader_argv(SimpleNamespace(database="any")))
 
     def test_unproven_anchor_not_reused_and_source_parent_resolved(self):
         conn, write = Mock(), Mock()

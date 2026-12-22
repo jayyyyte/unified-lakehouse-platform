@@ -267,6 +267,10 @@ def load(domains_dir: Path, domain: str) -> Spec:
             _positive_int(fusion.get(name), name)
         if fusion["depth"] > 1000:
             raise SpecError("depth exceeds HNSW search limit")
+        weights = fusion.get("weights", {})
+        if (not isinstance(weights, dict) or set(weights) - {"sql", "ann"}
+                or not all(type(w) in (int, float) and 0 < w < float("inf") for w in weights.values())):
+            raise SpecError("fusion.weights takes positive numbers for sql and ann")
     return Spec(domain=domain, entity_name=entity_name, entity_key=entity_key,
                 datasets=tuple(all_datasets), embeddings=tuple(indexes),
                 channels=channels, fusion=fusion)

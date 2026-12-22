@@ -1,15 +1,17 @@
-"""Query one domain. Only the explicit live baseline contacts OLTP."""
+"""Query one domain. Only the post_filter baseline and the oracle contact the source."""
 import argparse
 import datetime as dt
 import json
 import threading
+import time
+from contextlib import contextmanager
 
 from embeddings.ann import _search_sql, _set_path
 from embeddings.model import Encoder, to_pgvector
 from mosaic_platform.freshness.register import DOMAINS_DIR
 from mosaic_platform.runtime import db
 from mosaic_platform.spec.retrieval_spec import load
-from .fusion import fuse
+from .fusion import POLICIES, Channel, fuse
 
 _ENCODER_LOCK = threading.Lock()
 _ENCODERS = {}
@@ -31,72 +33,98 @@ def _rank_key(row):
     return (row[1] is None, -(float(row[1]) if row[1] is not None else 0.0), row[0])
 
 
-def fetch(spec, text, *, oracle=False, post_filter=False):
+@contextmanager
+def _timed(timings, step):
+    start = time.perf_counter()
+    yield
+    timings[step] = (time.perf_counter() - start) * 1000
+
+
+def _key_list(rows):
+    """Keys as a SQL list. They come from an index or a query result and are integers."""
+    return ",".join(str(int(row[0])) for row in rows) or "NULL"
+
+
+def fetch(spec, text, policy="freshness_weighted", *, oracle=False):
+    """Read what `policy` needs and nothing else, so that E4 can compare real costs."""
+    if policy not in POLICIES:
+        raise ValueError(f"invalid policy: {policy}")
     ch, depth = spec.channels, spec.fusion["depth"]
     ix = spec.index(ch["ann"]["index"])
-    vec = to_pgvector(encoder(ix.model, ix.dimensions).encode([text])[0])
-    with db.pg(ix.target.database) as conn, conn.cursor() as cur:
+    timings, exact, live, facts = {}, [], None, None
+    with _timed(timings, "encode"):
+        vec = to_pgvector(encoder(ix.model, ix.dimensions).encode([text])[0])
+    with _timed(timings, "ann"), db.pg(ix.target.database) as conn, conn.cursor() as cur:
         _set_path(cur, False, max(80, depth))
         cur.execute(_search_sql(ix, select_snapshot=False), {"q": vec, "k": depth})
         ann = [(r[0], r[-1]) for r in cur.fetchall()]
-        exact = []
         if oracle:
             _set_path(cur, True, max(80, depth))
             cur.execute(_search_sql(ix, select_snapshot=False), {"q": vec, "k": depth * 2})
             exact = [(r[0], r[-1]) for r in cur.fetchall()]
-    # Numeric keys come from the index. A single read returns the SQL top list
-    # and the row evidence for every ANN hit, including ineligible rows.
-    keys = ",".join(str(int(key)) for key, _ in ann) or "NULL"
-    sql = ch["sql"]["query"]
-    _, rows = db.trino(f"WITH facts(id, value_, ok, stamp) AS ({sql}), "
-                       "ranked AS (SELECT * FROM facts WHERE ok "
-                       f"ORDER BY value_ DESC, id LIMIT {depth}) "
-                       f"SELECT * FROM ranked UNION SELECT * FROM facts WHERE id IN ({keys})")
-    facts = {key: (ok, db.parse_ts(ts)) for key, _, ok, ts in rows}
+    need_facts = oracle or policy == "freshness_weighted"
+    with _timed(timings, "sql"):
+        # One statement returns the ranked list and, for freshness_weighted, what this
+        # channel knows about every index hit, including those it would not rank itself.
+        evidence = f" UNION SELECT * FROM facts WHERE id IN ({_key_list(ann)})" if need_facts else ""
+        _, rows = db.trino(f"WITH facts(id, value_, ok, stamp) AS ({ch['sql']['query']}), "
+                           "ranked AS (SELECT * FROM facts WHERE ok "
+                           f"ORDER BY value_ DESC, id LIMIT {depth}) "
+                           f"SELECT * FROM ranked{evidence}")
+    if need_facts:
+        facts = {key: (bool(ok), db.parse_ts(ts)) for key, _, ok, ts in rows}
     ranked = [(r[0], None) for r in sorted((r for r in rows if r[2]), key=_rank_key)[:depth]]
     ids = {"sql": ch["sql"]["dataset"], "ann": ix.target.id}
-    with db.pg(db.PLATFORM_DB) as conn:
+    with _timed(timings, "registry"), db.pg(db.PLATFORM_DB) as conn:
         wm = {key: (proof, sla) for key, proof, sla in conn.execute(
             "SELECT dataset_id, complete_through, freshness_sla_seconds "
             "FROM platform.watermarks JOIN platform.datasets USING(dataset_id) "
             "WHERE dataset_id=ANY(%s)", (list(ids.values()),))}
     now = dt.datetime.now(dt.timezone.utc)
-    ages, slas = {}, {}
-    for channel, name in ids.items():
-        proof, sla = wm.get(name, (None, None))
-        slas[channel] = sla
-        ages[channel] = max(0, (now - proof).total_seconds()) / sla if proof and sla else None
-    live = None
-    if oracle or post_filter:
-        _, live_rows = db.trino(ch["live"]["query"])
+    proofs = {c: wm.get(name, (None, None))[0] for c, name in ids.items()}
+    slas = {c: wm.get(name, (None, None))[1] for c, name in ids.items()}
+    ages = {c: max(0, (now - proofs[c]).total_seconds()) / slas[c]
+            if proofs[c] and slas[c] else None for c in ids}
+    if oracle or policy == "post_filter":
+        with _timed(timings, "live"):
+            pool = "" if oracle else f" WHERE id IN ({_key_list(ranked + ann)})"
+            _, live_rows = db.trino(f"SELECT id, value_, ok FROM ({ch['live']['query']}) "
+                                    f"AS live(id, value_, ok){pool}")
         live = [r[0] for r in sorted((r for r in live_rows if r[2]), key=_rank_key)]
-    return dict(sql=ranked, ann=ann, facts=facts, ages=ages, slas=slas, live=live, exact=exact)
+    return dict(sql=ranked, ann=ann, facts=facts, ages=ages, slas=slas, proofs=proofs,
+                now=now, live=live, exact=exact, timings=timings)
 
 
 def rank(spec, data, policy, limit=10, decay=None):
     cfg = spec.fusion
+    weights = cfg.get("weights") or {}
     sql, ann = data["sql"], data["ann"]
     live = set(data["live"] or [])
     if policy == "oracle":
         sql = [(key, None) for key in data["live"][:cfg["depth"]]]
         ann = [r for r in data["exact"] if r[0] in live][:cfg["depth"]]
         policy = "rrf"
-    return fuse(sql, ann, data["facts"], data["ages"], policy=policy, limit=limit,
-                k=cfg["rrf_k"], kind=decay or cfg["decay"], live=live,
-                ann_sla=(data.get("slas") or {}).get("ann"))
+    channels = {name: Channel(rows, data["proofs"][name], data["slas"][name],
+                              float(weights.get(name, 1.0)))
+                for name, rows in (("sql", sql), ("ann", ann))}
+    hits = fuse(channels["sql"], channels["ann"], data["facts"], policy=policy, limit=limit,
+                k=cfg["rrf_k"], depth=cfg["depth"], kind=decay or cfg["decay"], live=live)
+    for hit in hits:
+        for name, reason in hit["channels"].items():
+            reason["age_sla"] = data["ages"][name]
+    return hits
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--domain", required=True)
     p.add_argument("--text", required=True)
-    p.add_argument("--policy", choices=["rrf", "post_filter", "freshness_weighted"],
-                   default="freshness_weighted")
+    p.add_argument("--policy", choices=POLICIES, default="freshness_weighted")
     p.add_argument("--decay", choices=["exponential", "linear", "step"])
     p.add_argument("--k", type=int, default=10)
     args = p.parse_args()
     spec = load(DOMAINS_DIR, args.domain)
-    data = fetch(spec, args.text, post_filter=args.policy == "post_filter")
+    data = fetch(spec, args.text, args.policy)
     print(json.dumps(rank(spec, data, args.policy, args.k, args.decay), default=str))
 
 

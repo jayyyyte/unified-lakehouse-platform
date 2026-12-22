@@ -64,6 +64,7 @@ qua được là một số **cấu hình cụ thể** trong Appendix B và C, v
 | B4 | Avro + Confluent Schema Registry → JsonConverter | Substitution | [0005](adr/0005-json-converter.md) |
 | B5 | Driver thí nghiệm `cycle` và `maintain` | Substitution | [0009](adr/0009-iceberg-maintenance-and-cycle-driver.md) |
 | A16 | Heartbeat MySQL và grant INSERT | Change | [0008](adr/0008-m5-idle-source-watermark.md) |
+| A17 | **Eq. 5.1 phạt nhầm kênh mới hơn**: chia độ cũ của mỗi kênh cho SLA riêng làm kênh có SLA ngắn mất trọng số nhanh hơn, dù dữ liệu của nó mới bằng hoặc mới hơn kênh kia | Finding | [0011](adr/0011-evidence-based-fusion.md) |
 | C1 | Một bài toán được phát biểu rõ và cái thang trừu tượng 4 bậc (`PROBLEM.md`) | Addition | — |
 | C2 | **N1** Freshness Registry: mặt phẳng watermark query được | Addition | — |
 | C3 | **N2** Fusion engine có tính tới độ tươi, implement §5.3 | Addition | — |
@@ -996,6 +997,66 @@ FILE và không thu hồi quyền của volume đang dùng. Chi tiết đo ở A
 
 ---
 
+## A17. Eq. 5.1 phạt nhầm kênh mới hơn
+
+*(SLA-normalised staleness is not comparable across channels)*
+
+### What GR1 says
+
+§5.3.3 định nghĩa độ cũ của mỗi kênh là thời gian trôi qua chia cho SLA **của chính kênh đó** (Eq. 5.1), rồi nhân điểm của
+kênh với một hàm giảm theo độ cũ (Eq. 5.2):
+
+$$ \mathrm{fusion}(d)=\alpha\cdot \mathrm{sql}(d)\cdot g(s_{\mathrm{sql}}(d))+\beta\cdot \mathrm{ann}(d)\cdot g(s_{\mathrm{emb}}(d)) $$
+
+### What actually happens
+
+Lấy đúng SLA mà dự án khai báo: Gold 5 phút, index 30 phút. Giả sử cả hai kênh được xác nhận lần cuối cách đây một giờ,
+tức là chúng cũ **như nhau**:
+
+| | Tuổi | SLA | `s` | `g = e^-s` |
+|---|---:|---:|---:|---:|
+| Kênh SQL | 60 phút | 5 phút | 12 | 0,000006 |
+| Kênh ANN | 60 phút | 30 phút | 2 | 0,135 |
+
+Kênh SQL gần như biến mất. Kết quả còn lại là thứ hạng của index, tức là kênh mà cả đề tài cho rằng không nên tin. Công
+thức làm **ngược** mục đích của nó, đúng vào lúc dữ liệu cũ nhất.
+
+Nguyên nhân: `s_sql` và `s_emb` được đo bằng hai đơn vị khác nhau, nên không so sánh được với nhau. Ngoài ra, thứ tự của RRF
+không đổi khi mọi trọng số cùng nhân với một số. Phần độ cũ mà hai kênh cùng chịu vì vậy không thể mang thông tin xếp hạng;
+chỉ phần **chênh lệch** mới có.
+
+### Observed on the running stack
+
+2026-12-22, trước khi sửa: domain `jobmarket` không có tin nào thay đổi từ lần refresh, nhưng index đã 416 lần SLA. Trọng số
+của kênh ANN là **3,9 · 10⁻¹⁸¹**. Cả kênh ngữ nghĩa bị xoá khỏi câu trả lời, không có cảnh báo nào, dù nội dung của nó vẫn
+đúng hoàn toàn.
+
+### What we do instead
+
+[ADR 0011](adr/0011-evidence-based-fusion.md): (1) với từng kết quả, kênh mới hơn được quyền xác nhận hoặc bác bỏ kênh cũ hơn;
+(2) độ cũ chỉ tính theo phần tụt lại so với kênh mới nhất; (3) có mức sàn để dữ liệu cũ không làm rỗng kết quả. Tuổi tuyệt
+đối vẫn được trả về cho người dùng, nhưng không vào điểm số.
+
+### Evidence
+
+E4, 40 truy vấn × 3 lượt ([báo cáo](../experiments/results/e4_evidence_report.md)). Các sản phẩm đứng đầu vừa hết hàng và Gold
+**đã biết**. Sau khi đợi thật 348 giây:
+
+| Policy | Stale-hit@10 |
+|---|---:|
+| RRF, không xét độ tươi | 0,107 |
+| Eq. 5.2 đúng như GR1 viết | **0,128** |
+| ADR 0011 | 0 |
+
+Dùng công thức độ tươi của GR1 cho kết quả tệ hơn không dùng gì.
+
+### Impact on GR1's claims
+
+Câu hỏi nghiên cứu ở §5.3.2 giữ nguyên. Eq. 5.2 vẫn là khung chung, với α, β và `g` cắm được. Eq. 5.1 cần được viết lại.
+GR1 đã nói trước rằng dạng của `g` là "phần việc thí nghiệm"; phát hiện ở đây là **đầu vào** của `g` cũng cần đổi.
+
+---
+
 # Part B — Substitutions: cùng cam kết, công cụ nhẹ hơn
 
 Mỗi mục giữ đúng điều GR1 *hứa*, và chỉ đổi thứ *thực hiện* lời hứa đó. Trong báo cáo, trình bày nhất
@@ -1233,8 +1294,12 @@ work within GR1."* Nó đưa ra Eq. 5.1 (staleness) và Eq. 5.2 (freshness-weigh
 | Policy | Hành vi |
 |---|---|
 | `rrf` | baseline của Cormack et al. (2009): chỉ dựa vào vị trí, không có số hạng freshness |
-| `weighted` | trọng số cố định cho từng kênh trên điểm đã chuẩn hoá |
-| `freshness_weighted` | **GR1 Eq. 5.2**: điểm của mỗi kênh được nhân với hệ số decay `g(·)` theo độ cũ của kênh đó. `g` vẫn pluggable (tuyến tính, mũ) vì *xác định dạng của nó chính là phần việc thí nghiệm*, chưa phải kết quả đã chốt |
+| `weighted` | trọng số cố định α, β cho từng kênh, nhân vào điểm theo hạng (ADR 0011, M6-A4) |
+| `post_filter` | RRF rồi lọc theo nguồn sống; baseline thứ hai |
+| `freshness_weighted` | khung của **GR1 Eq. 5.2** với đầu vào khác Eq. 5.1 (A17): kênh mới hơn xác nhận, giảm nhẹ hoặc bác bỏ từng kết quả của kênh cũ hơn. `g` vẫn pluggable |
+
+*(Cập nhật 2026-12-22, đo ở E4: khi Gold đã biết về thay đổi, stale-hit@10 giảm từ 0,104 xuống 0 ở mọi tuổi, bằng post-filter
+mà không gửi câu lệnh nào tới OLTP. Khi Gold **chưa** biết, nó không hơn RRF, còn post-filter vẫn đạt 0.)*
 
 Mọi kết quả đều mang **provenance** (nguồn gốc): kênh nào đóng góp, xếp hạng bao nhiêu trong từng kênh,
 độ cũ quan sát được, hệ số decay đã áp. Provenance làm cho khác biệt giữa các policy *đọc được* trong

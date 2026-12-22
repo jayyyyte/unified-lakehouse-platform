@@ -1028,8 +1028,13 @@ def main() -> int:
     tags = sub.add_parser("tags", help="propagate source tags and test the embedding guard")
     tags.add_argument("--domain", default="ecommerce")
     tags.set_defaults(func=lambda a: jobs("mosaic_platform.governance.propagate", "--domain", a.domain))
-    sub.add_parser("e4", help="controlled stockout study on a refreshed index").set_defaults(
-        func=lambda _: _tool("experiments.e4_fusion"))
+    e4 = sub.add_parser("e4", help="fusion policies under controlled staleness (ADR 0011)")
+    e4.add_argument("--trials", type=int, default=3)
+    e4.add_argument("--quick", action="store_true", help="skip the real-time wait and the load phase")
+    e4.add_argument("--analyze", action="store_true", help="only recompute the report of the last run")
+    e4.set_defaults(func=lambda a: _tool(
+        "experiments.e4_fusion", "--trials", str(a.trials), *(["--quick"] if a.quick else []),
+        *(["--analyze"] if a.analyze else [])))
     sub.add_parser("e2", help="compare two Iceberg layouts on a pinned snapshot").set_defaults(
         func=lambda _: _tool("experiments.e2_lakehouse"))
     e3 = sub.add_parser("e3", help="sweep temporary HNSW indexes against exact search")
@@ -1038,7 +1043,7 @@ def main() -> int:
     retrieval = sub.add_parser("query", help="rank SQL and ANN results with freshness evidence")
     retrieval.add_argument("--domain", default="ecommerce")
     retrieval.add_argument("--text", required=True)
-    retrieval.add_argument("--policy", choices=["rrf", "post_filter", "freshness_weighted"],
+    retrieval.add_argument("--policy", choices=["rrf", "weighted", "post_filter", "freshness_weighted"],
                            default="freshness_weighted")
     retrieval.add_argument("--decay", choices=["linear", "exponential", "step"])
     retrieval.add_argument("--k", type=int, default=10)

@@ -2,7 +2,11 @@
 
 **Kịch bản: nói gì, theo thứ tự nào, demo gì, và hỏi gì.**
 
-Soạn 2026-09-08 (sau M2), bổ sung phần M3 sau 2026-10-05 · Covers M0 → M3
+Soạn 2026-09-08 (sau M2), bổ sung phần M3 sau 2026-10-05, cập nhật trạng thái 2026-12-22 · Covers M0 → M8
+
+> **Đọc trước nếu buổi gặp diễn ra sau 2026-12-22.** Mục 3 và mục 4 vẫn là kịch bản kể về M2–M3. Các con số ở đó
+> vẫn đúng, nhưng không còn là tin mới nhất. Phần mới nằm ở mục 2 (trạng thái), mục 5 (việc tiếp theo) và mục 6
+> (những gì chưa chứng minh). Bản đánh giá đầy đủ: [REVIEW-2026-12-22](REVIEW-2026-12-22.md).
 
 > Mọi con số trong kịch bản này là **số đo thật**, không phải ước lượng. Mỗi số đều tái hiện được từ
 > `experiments/results/` hoặc bằng cách chạy lại lệnh được ghi kèm. Nếu bị hỏi *"làm sao em biết?"*,
@@ -35,7 +39,9 @@ bị hỏng gây hại nhiều hơn một demo được kể lại.
 đã đóng và đã kiểm chứng. Sản phẩm hữu ích nhất không phải là "thiết kế chạy được", mà là **những chỗ
 thiết kế GR1 *không thể* chạy như đã viết**, mỗi chỗ đều tìm ra bằng cách xây và đo.
 
-*(Bản soạn ngày 09-08 nói "three milestones"; đã cập nhật thành bốn vì M3 đóng ngày 10-05.)*
+*(Bản soạn ngày 09-08 nói "three milestones"; đã cập nhật thành bốn vì M3 đóng ngày 10-05. Từ 2026-12-22, câu
+đúng là: "Five milestones are closed (M0–M4). The freshness layer runs end to end on two domains, and an experiment with
+hypotheses fixed in advance now shows where it helps and where it does not.")*
 
 ---
 
@@ -48,11 +54,14 @@ thiết kế GR1 *không thể* chạy như đã viết**, mỗi chỗ đều t�
 | M2 | CDC restart safety + WAL guard | done, verified |
 | **M3** | **Medallion on Iceberg: Spark Bronze, dbt-trino Silver/Gold** | **done, verified 2026-10-05 (mới so với lần briefing M2)** |
 | **M4** | **Embedding pipeline (kênh chậm) + đăng ký dataset** | **done, verified 2026-10-16: L0 tái hiện end-to-end; quyết định ở ADR 0006** |
-| M5–M8 | Freshness registry, fusion engine, experiments, governance | chưa bắt đầu |
+| M5 | N1 Freshness Registry | đã chạy và kiểm chứng trên hai domain, chạy lại 2026-12-22 |
+| M6 | N2 Retrieval + fusion | có tác dụng khi Gold đã cập nhật; **không hơn RRF khi Gold chưa biết** (ADR 0011, chờ duyệt) |
+| M7 | Thí nghiệm E1–E4 | E1 xong 2026-11-17, E4 đo lại 2026-12-22 với 40 truy vấn. E2, E3 là thí điểm trên 8,3 triệu dòng |
+| M8 | N3 governance, `jobmarket`, console | lan truyền tag, domain thứ hai, console đã chạy; **chưa có OPA và 5 role** |
 
-Một câu về quy mô: mọi thứ chạy ở mức `small` (~86k dòng seed, ~140k sau khi load generator ghi thêm).
-Lần chạy 10M dòng cho E2 được **cố ý hoãn** cho tới khi hình dạng pipeline không còn thay đổi, vì mỗi
-lần chạy tốn khoảng 40 phút.
+Một câu về quy mô: stack hằng ngày chạy ở mức `small` (~86k dòng seed cộng phần load generator ghi thêm).
+Ngày 2026-12-13 đã chạy một phiên riêng với corpus `full`: **8.317.313 dòng**, 2 triệu đơn hàng, 100 nghìn sản
+phẩm. Con số này **chưa đạt** mốc 10 triệu dòng của GR1 §4.5.
 
 ---
 
@@ -162,12 +171,31 @@ kho, nên khi một sản phẩm hết hàng sau refresh, index vẫn trả nó 
 `python mosaic.py embed-verify`. Câu nên chuẩn bị trả lời: "sao không lọc theo tồn kho sống lúc
 query?". Câu trả lời đã chốt là đưa post-filter vào E4 làm baseline thứ hai, xem ADR 0006 M4-A2.)*
 
-**M5: N1 Freshness Registry.** Câu hỏi cần bàn trước: khi nguồn đứng yên, watermark nên là
-`max(_src_ts)` (báo "cũ 11 ngày" cho một hệ khoẻ) hay mốc heartbeat đã xác nhận (STATUS finding 20).
+*(Cập nhật 2026-12-22: ba câu hỏi từng để ở đây đã chốt. Nguồn đứng yên: lưu cả hai mốc event-time và
+completeness, ADR 0008. Partition của `gold.orders`: theo tháng cho bảng tạo mới, sau khi E2 đo nhanh hơn 9,92 lần
+ở Top-100. Retention của Kafka: giữ theo dung lượng thay vì 7 ngày.)*
 
-Hai quyết định nên đem ra bàn:
-- giữ partition spec `gold.orders` của GR1 §4.3 hay chuyển sang theo tháng (A12);
-- có nên cho các topic CDC retention dài hơn không (A10).
+**Kết quả mới nhất để kể: E4 bản 2** ([báo cáo](../experiments/results/e4_evidence_report.md)). 40 truy vấn, ba lượt, giả
+thuyết viết trước khi đo. Tỉ lệ kết quả đã hết hàng trong top 10:
+
+| | RRF | Eq. 5.2 của GR1 | Post-filter | Fusion mới |
+|---|---:|---:|---:|---:|
+| Gold đã biết, đợi thật gần 6 phút | 0,107 | **0,128** | 0 | **0** |
+| Gold chưa biết | 0,113 | 0,130 | 0 | **0,113** |
+
+Ba câu nên nói, đúng thứ tự này:
+
+1. *Công thức độ tươi trong GR1, làm đúng như viết, cho kết quả tệ hơn không dùng gì.* Vì nó chia độ cũ cho SLA riêng của từng
+   kênh, nên phạt nhầm kênh mới hơn (finding A17).
+2. *Bản sửa để kênh mới hơn bác bỏ kênh cũ hơn.* Stale hit về 0 ở mọi tuổi, không gửi câu lệnh nào tới OLTP.
+3. *Giới hạn:* từ lúc nguồn đổi tới lần build Gold kế tiếp, nó không hơn RRF. Post-filter vẫn thắng ở khoảng này.
+
+Việc tiếp theo: viết báo cáo GR2, làm OPA, và chốt ba câu hỏi mở của fusion (STATUS, mục Open questions).
+
+Các quyết định nên đem ra bàn:
+- có nên làm N4 (hỏi nguồn sống khi Gold trễ quá một ngưỡng) để lấp giới hạn ở câu 3 không;
+- phân quyền theo role (OPA) làm ở mức tối thiểu, hay ghi thành giới hạn của GR2;
+- E2 có bắt buộc đạt đúng 10 triệu dòng không.
 
 ---
 
@@ -177,10 +205,13 @@ Trả lời thẳng. Đừng nói giảm đi.
 
 - Bản sửa publication được áp **bằng tay lên database đang chạy**; phần sửa trong DDL chỉ có hiệu lực
   với volume mới.
-- Chưa có Iceberg maintenance (compaction, snapshot expiry) và chưa có lịch chạy dbt: Gold chỉ tươi
-  bằng lần chạy `python mosaic.py dbt` thủ công gần nhất.
-- Các profile `gov`, `orch`, `console` chưa từng được bật.
-- Mọi thứ ở quy mô `small`.
+- **N2 chỉ hơn RRF khi Gold đã cập nhật** (mục 5). Đừng nói "fusion của em tốt hơn RRF" mà không nói kèm điều kiện này.
+- E4 không đo độ phù hợp với người dùng: kênh SQL đang xếp theo số lượng tồn kho. Nó cũng chưa đo tải đồng thời.
+- Compaction của Iceberg đã chạy trên bảng thật; xoá snapshot cũ mới thử trên bảng giả. Chưa có lịch chạy dbt:
+  Gold chỉ tươi bằng lần chạy `python mosaic.py dbt` hoặc `cycle` gần nhất.
+- Profile `console` đã chạy. Profile `gov` (OPA, Marquez) và `orch` (Airflow) **chưa từng được bật**. Chưa có policy
+  Rego nào, nên masking theo role lúc truy vấn (GR1 Table 4.5, lớp 2) chưa tồn tại.
+- Quy mô lớn nhất đã đo là 8,3 triệu dòng, một phiên, một máy.
 
 ---
 
@@ -211,6 +242,13 @@ Mang theo các câu này. Một buổi gặp mà sinh viên chỉ báo cáo là 
 ---
 
 ## 8. One-line summary to leave them with (một câu tổng kết)
+
+> *Bản dùng từ 2026-12-22:* "Five milestones closed, all five of GR1's CDC KPIs measured on both sources, and the
+> freshness layer running on two unrelated domains. The fusion formula from the design report turned out to be worse than
+> ignoring freshness; the corrected one removes every stale hit the lakehouse already knows about, without touching the
+> source. What it cannot see is a change the lakehouse has not absorbed yet, and we measured that too."
+
+*Bản cũ, sau M3:*
 
 > "Four milestones closed, three of GR1's five CDC KPIs now measured, the medallion layer proven
 > exactly-once end to end, and a growing list of places where the design as written could not

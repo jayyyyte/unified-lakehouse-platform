@@ -69,7 +69,7 @@ The `platform/` ÷ `domains/` split **is** the central claim, made structural. A
 knows what a product is lives under `domains/`. `check-abstraction` enforces this mechanically.
 
 ```
-docker/            Compose stack, Trino catalogs, OPA config
+docker/            Compose stack, Trino catalogs
 sql/platform.sql   platform metadata store (Freshness Registry, tags, audit) -- domain-free
 pipelines/
   bronze/          Spark Structured Streaming: CDC topics -> Iceberg Bronze
@@ -96,7 +96,7 @@ is a well-known assembly. Reproducing it is necessary but is not the contributio
 | | Component | Gap it closes |
 |---|---|---|
 | **N1** | Freshness Registry | Iceberg exposes snapshots, Debezium exposes offsets, catalogs expose lineage — nobody joins them into one answer to *"how old is the data behind this result?"* Without it, GR1 Eq. 5.1 cannot be evaluated at all. |
-| **N2** | Freshness-aware hybrid fusion | [Pilot comparison](experiments/results/e4_grace_report.md) against RRF and live post-filtering. |
+| **N2** | Freshness-aware hybrid fusion | [Measured](experiments/results/e4_evidence_report.md) against RRF, live post-filtering and GR1 Eq. 5.2 as written. Removes every stale hit the lakehouse already knows about, with no read at the source; no better than RRF for a change Gold has not absorbed yet ([ADR 0011](docs/adr/0011-evidence-based-fusion.md)). |
 | **N3** | Tag propagation reaching embeddings | GR1 §1.1 names PII leaking through embeddings as a motivating gap; §4.6's two masking layers both stop at the relational boundary. |
 | **N4** | Freshness-SLA query routing *(stretch)* | Makes the freshness plane actionable rather than merely observable. |
 
@@ -107,7 +107,7 @@ report will notice the difference; the reasoning is on paper before they ask.
 
 | GR1 says | Here | Why |
 |---|---|---|
-| Apache Ranger | OPA + Trino access control | [ADR 0001](docs/adr/0001-opa-instead-of-ranger.md) — same role hierarchy (Table 4.6), policy becomes testable text, one container instead of four |
+| Apache Ranger | OPA + Trino access control *(decided, not built yet)* | [ADR 0001](docs/adr/0001-opa-instead-of-ranger.md) — same role hierarchy (Table 4.6), policy becomes testable text, one container instead of four |
 | DataHub | OpenLineage → Marquez | [ADR 0002](docs/adr/0002-marquez-instead-of-datahub.md) — the emission path GR1 specifies is unchanged; only the receiver is lighter |
 | Spark for Silver/Gold + Great Expectations | dbt-trino, Spark retained for Bronze | [ADR 0003](docs/adr/0003-dbt-trino-for-silver-gold.md) — Silver/Gold are batch set-operations Trino can already do |
 | Kafka Connect SMT masking (Appendix C) | Debezium connector-native masking | [ADR 0004](docs/adr/0004-connector-native-masking.md) — **the Appendix C chain cannot satisfy §4.2 and §4.6 at the same time**; see below |
@@ -134,6 +134,6 @@ itself -- written to be read directly while drafting the GR2 report.
 | **M0** Problem spec, skeleton, stack definition | **done** |
 | M1–M4 Sources, CDC, medallion, embeddings | verified |
 | M5 N1 Freshness Registry | collectors, idle and stall controls |
-| M6 N2 Retrieval + fusion | two-domain pilot |
-| M7 Experiments E1–E4 | [E1](experiments/results/e1_cdc_report.md), [E2/E3](experiments/results/e2_e3_full_report.md), [E4](experiments/results/e4_grace_report.md) |
-| M8 N3 governance, second domain, console | projection mappings, guard controls, local demo |
+| M6 N2 Retrieval + fusion | evidence-based fusion on two domains, measured in E4 |
+| M7 Experiments E1–E4 | [E1](experiments/results/e1_cdc_report.md), [E2/E3](experiments/results/e2_e3_full_report.md), [E4](experiments/results/e4_evidence_report.md) |
+| M8 N3 governance, second domain, console | tag propagation, guard controls, local demo; role-based masking (OPA) not built yet |

@@ -210,8 +210,8 @@ Người dùng là **đội data engineering** của một tổ chức, không p
 - **Đưa vào:** một thư mục `domains/<tên>/`, gồm DDL nguồn, cấu hình connector, các model Gold,
   `retrieval.yaml` (entity nào, kênh nào, SLA độ tươi bao nhiêu, policy fusion nào) và tag PII. **Không
   sửa code lõi.** Điều này được kiểm bằng `check-abstraction` và domain thứ hai `jobmarket` (L3).
-- **Nhận ra:** một truy vấn top-*k* trả về kết quả **kèm watermark của từng kênh**. Kênh nào cũ hơn
-  SLA thì bị giảm trọng số, thay vì được tin ngang bằng như trong RRF.
+- **Nhận ra:** một truy vấn top-*k* trả về kết quả **kèm watermark của từng kênh**. Kênh mới hơn được
+  quyền xác nhận hoặc bác bỏ từng kết quả của kênh cũ hơn, thay vì hai bên được tin ngang nhau như trong RRF.
 - **Kèm theo:** PII được che ngay từ CDC (đã kiểm chứng ở M1), và cột đã gắn tag nhạy cảm không thể
   thành đầu vào của embedding (guard chạy từ M4).
 
@@ -245,9 +245,10 @@ bất biến. Dòng RAG đáng chú ý nhất: đây là dạng ứng dụng đa
    §1.2).
 
 Cả hai cách chỉ thuyết phục được khi có **con số**: stale-hit rate@10 giảm mà nDCG@10 không giảm, đo so
-với oracle trên dữ liệu của chính họ. Phiên thí điểm E4 ([e4_grace_report.md](../experiments/results/e4_grace_report.md))
-đã cho bằng chứng bước đầu trên 3 truy vấn stockout; vẫn cần mở rộng sang tập truy vấn độc lập và nhánh thay đổi
-giá ([ADR 0010](adr/0010-m6-retrieval-and-fusion.md)) trước khi khẳng định tổng quát.
+với oracle trên dữ liệu của chính họ. E4 ([e4_evidence_report.md](../experiments/results/e4_evidence_report.md), 40 truy vấn)
+cho thấy điều đó khi Gold **đã** cập nhật: stale-hit từ 0,104 xuống 0, nDCG từ 0,963 lên 0,987, không đọc OLTP. Từ lúc nguồn đổi
+tới lần build Gold kế tiếp thì chưa có lợi ích nào so với RRF. Nói cách khác, cửa sổ lỗi giảm từ chu kỳ refresh index xuống chu
+kỳ build Gold ([ADR 0011](adr/0011-evidence-based-fusion.md)).
 
 ### Với đồ án, "sản phẩm cuối" được đánh giá bằng gì
 
@@ -256,7 +257,7 @@ Không phải bằng việc có bán được hay không, mà bằng ba điều 
 | Điều cần chứng minh | Phép thử | Trạng thái |
 |---|---|---|
 | Hệ thống chạy thật, end-to-end | M1–M5, `python mosaic.py doctor`, `python mosaic.py freshness` | done, verified |
-| Lỗi tái hiện được, và bản sửa **đo được** là có hiệu quả | `stockout` + `python mosaic.py e4` ([e4_grace_report.md](../experiments/results/e4_grace_report.md)) | pilot done (cần mở rộng tập đo ngoài tập hiệu chỉnh) |
+| Lỗi tái hiện được, và bản sửa **đo được** là có hiệu quả | `stockout` + `python mosaic.py e4` ([e4_evidence_report.md](../experiments/results/e4_evidence_report.md)) | đã đo, 40 truy vấn; đúng khi Gold đã cập nhật ([ADR 0011](adr/0011-evidence-based-fusion.md)) |
 | Đây là nền tảng, không phải code viết riêng cho một bài toán | `check-abstraction`, `test-domain --domain jobmarket` | done, verified (L3) |
 
 ---
@@ -286,7 +287,7 @@ platform**, dưới dạng một domain thứ hai chạy trên nó mà không ph
 | 3 | [STATUS.md](STATUS.md) | Dự án đang ở đâu: milestone nào xong, cái gì đã kiểm chứng |
 | 4 | [BUILD-LOG.md](BUILD-LOG.md) | Nhật ký xây dựng từng milestone: đầu việc, cách làm, output, số đo |
 | 5 | [CHANGES-FROM-GR1.md](CHANGES-FROM-GR1.md) | Bản implement khác thiết kế GR1 ở đâu và vì sao |
-| 6 | [adr/](adr/) | 5 quyết định kiến trúc (Ranger, DataHub, Spark-Silver, SMT, Avro) |
+| 6 | [adr/](adr/) | Các quyết định kiến trúc, đánh số từ 0001: thay thế công cụ (0001–0005), embedding (0006), E1 (0007), watermark (0008), bảo trì (0009), fusion (0010 trở đi) |
 | 7 | [ADVISOR-BRIEFING.md](ADVISOR-BRIEFING.md) | Kịch bản buổi gặp giảng viên hướng dẫn |
 
 ---
@@ -312,11 +313,15 @@ platform**, dưới dạng một domain thứ hai chạy trên nó mà không ph
  [M8] N3 Governance: tag PII lan theo lineage; jobmarket domain; console demo
 ```
 
-**Đã chạy và kiểm chứng (tới M4):** mọi thứ từ nguồn tới Gold, cộng kênh chậm (vector index). **L0
-tái hiện được bằng một lệnh** (`python mosaic.py embed-verify`), xem
-[ADR 0006](adr/0006-m4-embedding-pipeline.md) về việc kênh chậm "sai" thế nào chứ không chỉ "già".
-**Chưa làm (M5–M8):** Freshness Registry, fusion engine, thí nghiệm E1–E4, governance đầy đủ,
-domain thứ hai, console.
+**Trạng thái từng khối** *(cập nhật 2026-12-22; nguồn chính thức là [STATUS.md](STATUS.md))*:
+
+| Khối | Trạng thái |
+|---|---|
+| Nguồn → Bronze → Silver → Gold, kênh chậm (M0–M4) | Đã chạy và kiểm chứng. **L0 tái hiện được bằng một lệnh** (`python mosaic.py embed-verify`); [ADR 0006](adr/0006-m4-embedding-pipeline.md) giải thích kênh chậm "sai" thế nào chứ không chỉ "già" |
+| [M5] N1 Freshness Registry | Đã chạy trên hai domain (`collect`, `freshness`); phân biệt được `fresh`, `idle`, `stalled`, `unproven` ([ADR 0008](adr/0008-m5-idle-source-watermark.md)) |
+| [M6] N2 fusion | Chạy trên hai domain. Loại hết stale hit khi Gold đã cập nhật; **không hơn RRF khi Gold chưa biết** ([ADR 0011](adr/0011-evidence-based-fusion.md)) |
+| [M7] Thí nghiệm | E1 xong. E4 đã đo với 40 truy vấn. E2, E3 là phép đo thí điểm trên 8,3 triệu dòng |
+| [M8] N3, domain thứ hai, console | Lan truyền tag, `jobmarket`, console đã chạy. **Chưa có** phân quyền theo role lúc truy vấn (OPA, 5 role của GR1 Table 4.6) |
 
 ---
 
@@ -354,7 +359,7 @@ domain thứ hai, console.
 | **Signal channel** | Kênh (ở đây là một Kafka topic) để gửi lệnh cho connector đang chạy, ví dụ "snapshot lại các bảng này". |
 | **SMT** (*Single Message Transform*) | Phép biến đổi nhẹ của Kafka Connect áp lên từng message: `MaskField`, `ReplaceField`, `ExtractNewRecordState` (`unwrap`: làm phẳng envelope, chỉ giữ `after`), `TimestampConverter`. |
 | **Converter** | Cách Connect tuần tự hoá message: `AvroConverter` (nhị phân, cần **Schema Registry**) hoặc `JsonConverter` (JSON tự mô tả). `schemas.enable=false` nghĩa là bỏ khối schema đi kèm mỗi message. |
-| **Retention** | Kafka xoá dữ liệu cũ hơn `log.retention.hours` (mặc định 168 h = 7 ngày). |
+| **Retention** | Quy tắc Kafka xoá dữ liệu cũ. Mặc định là 7 ngày (`log.retention.hours=168`). Dự án đã tắt giới hạn thời gian và giữ theo dung lượng, 2 GiB mỗi partition (finding A10). |
 
 ### C.3 Lakehouse & xử lý
 
@@ -365,7 +370,7 @@ domain thứ hai, console.
 | **Apache Iceberg** | *Table format*: biến một đống file Parquet trên object storage thành một "bảng" có transaction, schema và lịch sử phiên bản. |
 | **Iceberg snapshot / snapshot summary** | Mỗi lần commit tạo một phiên bản (snapshot) mới của bảng. *Summary* là metadata key-value đi kèm mỗi commit; dự án ghi `max(_src_ts)` vào đó để biết độ tươi. |
 | **Position-delete files / merge-on-read** | Khi `MERGE`/`UPDATE`, Iceberg không viết lại file dữ liệu mà ghi thêm file "xoá dòng ở vị trí X", lúc đọc mới gộp lại. Ghi nhanh, nhưng file tích tụ dần nên cần **compaction**. |
-| **Maintenance** | `optimize` (gộp file nhỏ), `expire_snapshots` (xoá phiên bản cũ), `remove_orphan_files`. Chưa làm. |
+| **Maintenance** | `optimize` (gộp file nhỏ), `expire_snapshots` (xoá phiên bản cũ), `remove_orphan_files`. Gộp file đã chạy trên bảng thật (`python mosaic.py maintain`). Expire mới thử trên bảng giả; xoá orphan chưa chạy ([ADR 0009](adr/0009-iceberg-maintenance-and-cycle-driver.md)). |
 | **Partition / `day()` / `bucket(n)`** | Chia bảng thành nhóm file để query bỏ qua phần không cần (*pruning*). `day(created_at)` cho mỗi ngày một phân vùng; `bucket(region, 16)` băm cột region vào 16 ngăn. Quá nhiều phân vùng nhỏ thì chậm (finding A12). |
 | **Nessie** | *Catalog* cho Iceberg, nơi lưu thông tin "bảng X hiện trỏ tới metadata file nào". Có branch giống git. |
 | **MinIO** | Object storage tương thích S3, chạy local; nơi chứa các file Parquet thật. |

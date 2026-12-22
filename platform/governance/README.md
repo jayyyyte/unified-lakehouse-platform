@@ -15,5 +15,6 @@ source survives every medallion hop without being redeclared.
 restricting tag — directly or by propagation. If it does, the job refuses. This is the mechanism
 that makes "PII cannot reach the vector index" an enforced property rather than a convention.
 
-`policies/` holds the Rego consumed by OPA (see `docs/adr/0001`), including the five roles of
-GR1 Table 4.6. `opa test policies/` runs the role hierarchy as a unit-test suite.
+`policies/` is reserved for the Rego that OPA will serve (see `docs/adr/0001`): the five roles of
+GR1 Table 4.6, tested with `opa test`. **Nothing is written there yet** (checked 2026-12-22), and Trino
+has no access-control configuration, so role-dependent masking at query time does not exist.

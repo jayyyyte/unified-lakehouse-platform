@@ -21,7 +21,9 @@ channels:
     query: >-
       SELECT product_id, stock_qty, stock_qty > 0
       FROM postgresql.public.inventory
-fusion: {depth: 50, rrf_k: 60, decay: exponential}
+# weights are alpha and beta of GR1 Eq. 5.2 (default 1 : 1, which keeps freshness_weighted
+# identical to RRF as long as nothing has changed since the index was built; ADR 0011).
+fusion: {depth: 50, rrf_k: 60, decay: exponential, weights: {sql: 1.0, ann: 1.0}}
 
 entity:
   name: product          # what a ranked result is
