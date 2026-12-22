@@ -8,10 +8,8 @@ from mosaic_platform.runtime import db
 from mosaic_platform.freshness.__main__ import report
 from mosaic_platform.freshness.register import DOMAINS_DIR
 from mosaic_platform.retrieval.__main__ import fetch, rank
+from mosaic_platform.retrieval.fusion import POLICIES
 from mosaic_platform.spec.retrieval_spec import load
-
-
-VALID_POLICIES = ("rrf", "post_filter", "freshness_weighted")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,11 +57,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(text, str) or not text.strip():
                     raise ValueError("text required")
                 policy = body.get("policy", "freshness_weighted")
-                if policy not in VALID_POLICIES:
+                if policy not in POLICIES:
                     raise ValueError(f"invalid policy: {policy}")
                 spec = load(DOMAINS_DIR, domain)
-                data = fetch(spec, text, post_filter=policy == "post_filter")
-                return self.send(200, {"ages": data["ages"], "hits": rank(spec, data, policy)})
+                data = fetch(spec, text, policy)
+                return self.send(200, {"ages": data["ages"], "timings_ms": data["timings"],
+                                       "hits": rank(spec, data, policy)})
             if path == "/stockout":
                 if self.headers.get("X-Mosaic-Demo") != "stockout":
                     return self.send(403, {"error": "requires X-Mosaic-Demo header"})

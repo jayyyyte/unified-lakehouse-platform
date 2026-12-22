@@ -15,7 +15,7 @@ input{flex:1}button{background:#13544a;color:white;cursor:pointer}button:disable
 <p id="status">Loading observations…</p><section><table><thead><tr><th>Dataset<th>State<th>Last change · UTC<th>Complete through · UTC<th>Sampled · UTC<th>SLA</tr></thead><tbody id="rows"></tbody></table></section>
 <p><a href="/watermarks">Inspect connector offsets and upstream evidence</a></p>
 <h2>Compare rankings</h2><form><input name="text" aria-label="Search" value="waterproof hiking backpack" required>
-<select name="policy" aria-label="Fusion policy"><option>freshness_weighted</option><option>rrf</option><option>post_filter</option></select>
+<select name="policy" aria-label="Fusion policy"><option>freshness_weighted</option><option>rrf</option><option>post_filter</option><option>weighted</option></select>
 <button>Search</button></form><p id="note" role="status"></p><section><table id="hits"></table></section>
 <script>
 const el=id=>document.getElementById(id)
@@ -32,8 +32,8 @@ document.querySelector('form').onsubmit=async e=>{
  e.preventDefault();const btn=e.target.querySelector('button');btn.disabled=true;el('note').textContent='Searching…'
  try{const r=await fetch('/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(e.target)))})
  const data=await r.json();if(!r.ok)throw Error(data.error)
- const table=el('hits');table.replaceChildren();row(table,['Rank','Key','Score','SQL weight','ANN weight'])
- data.hits.forEach((h,i)=>row(table,[i+1,h.key,h.score.toFixed(5),...['sql','ann'].map(k=>h.channels[k]?.weight.toFixed(3)??'—')]))
- el('note').textContent=data.hits.length+' results'}catch(err){el('note').textContent=err.message}finally{btn.disabled=false}
+ const table=el('hits');table.replaceChildren();row(table,['Rank','Key','Score','SQL weight','ANN weight','Index evidence'])
+ data.hits.forEach((h,i)=>row(table,[i+1,h.key,h.score.toFixed(5),...['sql','ann'].map(k=>h.channels[k]?.weight.toFixed(3)??'—'),h.channels.ann?.evidence??'—']))
+ el('note').textContent=data.hits.length+' results · '+['sql','ann'].map(k=>k+' proven '+(data.ages[k]===null?'never':data.ages[k].toFixed(1)+' SLA ago')).join(', ')}catch(err){el('note').textContent=err.message}finally{btn.disabled=false}
 }
 </script></html>
