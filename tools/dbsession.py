@@ -170,6 +170,8 @@ class PostgresSession(SqlSession):
         return ["exec", "-T", "postgres", "psql", "-U", "cdc", "-d", self.database,
                 "-v", "ON_ERROR_STOP=1", "-q"]
 
+    # Without -q, `UPDATE ... RETURNING` also prints its command tag, which query_rows()
+    # would return as one extra row (2026-12-22: it made every E4 run fail its own check).
     def _reader_argv(self) -> list[str]:
         return ["exec", "-T", "postgres", "psql", "-U", "cdc", "-d", self.database,
-                "-v", "ON_ERROR_STOP=1", "-t", "-A", "-F", "\t", "-c"]
+                "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A", "-F", "\t", "-c"]
