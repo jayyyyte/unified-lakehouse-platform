@@ -1,0 +1,39 @@
+name: Verify changes
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: ${{ github.event_name == 'push' && 'Branch checks' || 'Verify changes' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependency
+        run: python -I -m pip install PyYAML==6.0.2
+      - name: Compile tracked Python files
+        run: git ls-files -z '*.py' | xargs -0 -r python -m py_compile
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Check domain abstraction
+        run: python mosaic.py check-abstraction
+      - name: Validate Compose profiles
+        run: docker compose -f docker/compose.yaml --profile '*' config --quiet
+      - name: Verify MySQL and PostgreSQL snapshots reach Kafka
+        if: github.event_name != 'push'
+        run: bash .github/scripts/check-cdc.sh

@@ -1,0 +1,23 @@
+name: Full stack verification
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  lakehouse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -I -m pip install PyYAML==6.0.2
+      - run: python mosaic.py up
+      - run: python mosaic.py generate --scale small
+      - run: python -m tools.seed.load
+      - run: python mosaic.py connectors
+      - run: python mosaic.py e1 --phase latency
+      - run: python mosaic.py doctor
