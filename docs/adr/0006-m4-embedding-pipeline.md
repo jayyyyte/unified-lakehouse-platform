@@ -77,6 +77,11 @@ một cơ chế **generic** không cần biết điều đó. E4 phải cho th�
 
 **Ảnh hưởng tới M4:** không có code; đây là cam kết cho M6/M7. Ghi vào CHANGES-FROM-GR1 C3.
 
+> **Đính chính 2026-12-22.** Hai ô trong bảng trên không còn đúng với bản hiện thực. (1) Fusion **có** dùng điều kiện "đủ
+> điều kiện" do domain khai báo trong `retrieval.yaml`, không phải chỉ cần watermark. (2) Post-filter **không** phải viết lại
+> cho `jobmarket`: nó cũng đọc điều kiện từ `retrieval.yaml`. Khác biệt thật là **đọc bằng chứng ở đâu**, lakehouse hay
+> OLTP. Lập luận đã sửa nằm ở [ADR 0011](0011-evidence-based-fusion.md), M6-A5.
+
 ### M4-A3. Đọc từ **Gold**, và `refreshed_at` = **watermark của dữ liệu đã đọc**
 
 **Quyết định.**

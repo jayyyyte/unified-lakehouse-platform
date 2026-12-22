@@ -2,6 +2,11 @@
 
 Quyết định thử nghiệm ngày 2026-12-13, tiếp theo ADR 0006 và 0008.
 
+> **Công thức freshness-weighted và thiết kế E4 ở đây đã được thay** bởi [ADR 0011](0011-evidence-based-fusion.md)
+> ngày 2026-12-22. Lý do: khoảng miễn giảm 1 SLA làm E4 không đo được tác động của độ tươi, và ngoài khoảng đó công thức cho
+> kết quả kém hơn RRF. Phần khai báo kênh trong `retrieval.yaml`, RRF và post-filter vẫn giữ nguyên. Bản công thức này được
+> lưu ở `experiments/fusion_history.py` (`v1`) để E4 so sánh.
+
 Mỗi `retrieval.yaml` khai báo một truy vấn SQL qua Trino trả về khóa số,
 điểm, điều kiện hợp lệ và thời điểm dòng thay đổi. Kênh ANN tham chiếu index
 pgvector. Truy vấn live dùng cho đối chứng trả về khóa, điểm và điều kiện

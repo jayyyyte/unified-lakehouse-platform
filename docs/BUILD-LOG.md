@@ -3,7 +3,19 @@
 **Ghi chép theo ngày và theo milestone: đã xây gì, kiểm chứng thế nào, và mỗi lần chạy thực sự đo
 được gì.**
 
-Last updated: 2026-12-15 · M0–M8 + Review & Hardening
+Last updated: 2026-12-22 · M0–M8 + rà soát tổng thể
+
+### 2026-12-22 · Rà soát tổng thể, fusion theo bằng chứng, E4 bản 2
+
+- Rà soát ([REVIEW-2026-12-22](REVIEW-2026-12-22.md)): nền tảng M0–M4 vững; N2 chưa được chứng minh; chưa có OPA.
+- Bật stack sau 9 ngày tắt: Bronze không tồn đọng, `reconcile` khớp 12 bảng. Các bản sửa 15/12 chạy được trên stack thật,
+  **trừ E4**: `psql` in thêm dòng `UPDATE n` nên phép kiểm số dòng luôn sai. Đã sửa ở `tools/dbsession.py`.
+- Fusion viết lại theo [ADR 0011](adr/0011-evidence-based-fusion.md): kênh mới hơn xác nhận hoặc bác bỏ kênh cũ hơn theo từng thực
+  thể; độ cũ tính theo phần chênh lệch; có mức sàn; α, β cấu hình được. Unit test 23/23.
+- [E4 bản 2](../experiments/results/e4_evidence_report.md), 40 truy vấn × 3 lượt, giả thuyết chốt trước. Khi Gold đã biết: stale-hit
+  0,104 (RRF) → 0, không câu lệnh nào tới OLTP. Đợi thật 348 giây: công thức cũ 0,128, **tệ hơn RRF** (0,107); bản mới 0. Khi
+  Gold chưa biết: bằng RRF (0,113), post-filter 0. Phát hiện A17: Eq. 5.1 của GR1 phạt nhầm kênh mới hơn.
+- Chi tiết từng bước: [SESSION-2026-12-22](SESSION-2026-12-22.md).
 
 ### 2026-12-15 · Review & Hardening chuỗi commit 14/12 (`50dd831`..`6c82b4e`)
 
@@ -139,6 +151,12 @@ trích từ output thật, không bao giờ trích từ kỳ vọng.
 | 2026-10-13 | Đo được: build incremental 0 dòng vẫn tốn 45–61 s ở `gold.orders`, đẩy heap Trino lên 6+ GiB | sau M3 |
 | 2026-10-16 | Giới hạn bộ nhớ Trino (`-Xmx3G`, `mem_limit 6g`, `MALLOC_ARENA_MAX=2`), đo lại | sau M3 |
 | 2026-10-16 | Chốt 13 quyết định M4 trước khi code (ADR 0006); commit M3 (`c24134a`); khôi phục checkpoint Bronze bị rách (D17); dựng embedding pipeline + registry; phát hiện A13; `embed-verify --with-refresh` 7/7 PASS, **L0 tái hiện end-to-end** | M4 **đóng 10-16** |
+| 2026-11-10 | Bring-up mất Kafka: volume của GR1 Appendix B chưa từng được ghi (A14); sửa, khôi phục bằng snapshot | sau M4 |
+| 2026-11-17 | E1 chạy đủ 6 phase trên cả hai nguồn; lần DDL đầu fail → A15; chốt câu hỏi nguồn nhàn rỗi (ADR 0008) | M7 bắt đầu |
+| 2026-12-01 | Metadata Bronze phình tới 10,8 GB vì mỗi heartbeat là một commit (finding 26); bật `delete-after-commit` | vận hành |
+| 2026-12-13 | Khôi phục stack; N1, N2, N3 và `jobmarket` chạy thật; E2, E3 trên corpus `full`; E4 thí điểm hai lượt | M5–M8 |
+| 2026-12-14/15 | Commit chuỗi M5–M8; rà soát 10 mục R1–R10 và sửa ([REVIEW-2026-12-15](REVIEW-2026-12-15.md)). Các bản sửa chỉ qua unit test | M5–M8 |
+| 2026-12-22 | CI và quy trình PR (PR #1). Rà soát tổng thể ([REVIEW-2026-12-22](REVIEW-2026-12-22.md)); fusion theo bằng chứng (ADR 0011); E4 bản 2; phát hiện A17 | M6–M8 |
 
 | | Milestone | State | Date closed | Evidence |
 |---|---|---|---|---|
@@ -147,10 +165,10 @@ trích từ output thật, không bao giờ trích từ kỳ vọng.
 | **M2** | CDC ingestion + restart-safety demo | **done, verified** | **2026-09-08** | `restart-safety` PASS, `wal-guard` PASS (sau một bản sửa do chính M2 phát hiện ra) |
 | **M3** | Medallion on Iceberg (Spark Bronze, dbt-trino Silver/Gold) | **done, verified** | **2026-10-05** | `bronze-verify exactly-once` + `replay` PASS; đo KPI latency; `reconcile` khớp tuyệt đối sau MERGE dưới tải |
 | **M4** | Trino federation + embedding pipeline | **done, verified** | **2026-10-16** | `embed-verify --with-refresh` 7/7 PASS: counts, semantics, recall (plan đã kiểm), guard, no drift, **L0 stale hit**, L0 fixed; `register` 14 dataset |
-| M5 | N1 Freshness Registry | có schema; câu hỏi nguồn nhàn rỗi đã chốt (2026-11-17, ADR 0008: hai mốc event-time + completeness, heartbeat MySQL, kế thừa qua time-travel); chưa có collector | — | — |
-| M6 | N2 Retrieval + fusion engine | chưa bắt đầu | — | — |
-| M7 | Experiments E1–E4 | **E1 done, verified**; E2–E4 chưa bắt đầu | E1: **2026-11-17** | `e1` 6 phase pass trên cả hai nguồn; `e1_cdc_report.md`; lần DDL đầu fail → A15 |
-| M8 | N3 governance, `jobmarket` domain, console | chưa bắt đầu | — | — |
+| **M5** | N1 Freshness Registry | **done, verified**; chạy lại 2026-12-22 sau các bản sửa 15/12 | **2026-12-13** | 21/21 dataset có `complete_through`; đủ bốn trạng thái; negative control tắt heartbeat MySQL; dừng và khôi phục Connect |
+| **M6** | N2 Retrieval + fusion engine | **đo được là có tác dụng khi Gold đã cập nhật**; ADR 0011 chờ duyệt | — | [E4 bản 2](../experiments/results/e4_evidence_report.md): stale-hit 0,104 → 0 ở mọi tuổi, 0 câu lệnh tới OLTP. Không hơn RRF khi Gold chưa biết |
+| M7 | Experiments E1–E4 | **E1, E4 done**; E2, E3 là thí điểm | E1: **2026-11-17**, E4: **2026-12-22** | [E1](../experiments/results/e1_cdc_report.md); [E2/E3](../experiments/results/e2_e3_full_report.md) trên 8.317.313 dòng, dưới mốc 10 triệu; [E4 bản 2](../experiments/results/e4_evidence_report.md) |
+| M8 | N3 governance, `jobmarket` domain, console | một phần | — | Lan truyền tag, `test-domain`, console đã chạy 2026-12-13. **Chưa có** OPA và 5 role của GR1 Table 4.6 |
 
 ---
 
@@ -881,11 +899,11 @@ nhầm.
 | `heartbeat.action.query` của Debezium chỉ có ích nếu bảng của nó **được capture** | nếu không thì WAL guard vô hiệu và im lặng (A9) |
 | Người ghi heartbeat **chính là connector** | kill worker là dừng luôn heartbeat, nên pha sập không thấy WAL tăng trên database đang nhàn rỗi |
 | Docker Desktop dừng thì cả stack dừng | xảy ra giữa phiên; named volume còn nguyên, `up` là khôi phục |
-| Stack dừng quá 7 ngày thì quay lại với topic CDC rỗng | Kafka retention chạy theo giờ thật ngay khi broker khởi động (A10) |
+| Stack dừng quá 7 ngày thì quay lại với topic CDC rỗng | Kafka retention chạy theo giờ thật ngay khi broker khởi động (A10). *Từ 2026-12-13 đã giữ theo dung lượng; giới hạn còn lại là binlog MySQL, 30 ngày* |
 | `date_add` của Trino ép tham số về int 32-bit | dùng `from_unixtime_nanos(ms * 1000000)` |
 | REST của Trino trả `decimal` dạng chuỗi | cast sang `double` trong SQL |
 | Trino giới hạn 100 partition writer | nâng lên 5000 cho `gold.orders` (D14) |
-| Image Trino lấy heap = 80% bộ nhớ nhìn thấy | pin `-Xmx3G` + `mem_limit` + `MALLOC_ARENA_MAX=2` (mục 6) |
+| Image Trino lấy heap = 80% bộ nhớ nhìn thấy | pin `-Xmx3G` + `mem_limit` + `MALLOC_ARENA_MAX=2` (mục 6). *Từ 2026-12-13: `-Xmx6G`, `mem_limit: 8g`* |
 | Docker Desktop dừng cứng có thể để lại file checkpoint Spark **0 byte** | stream chết với `Incomplete log file`; cất các cặp offset/commit rỗng, chạy lại từ cặp nguyên vẹn gần nhất (D17) |
 | Thư mục `platform/` trùng tên module `platform` của thư viện chuẩn | trong container nó được mount thành `mosaic_platform`; torch/transformers import `platform` |
 | Planner của PostgreSQL không dùng HNSW ở ~1k vector | pin access path cho mỗi đường đi, kiểm bằng `EXPLAIN` (A13) |
@@ -917,6 +935,15 @@ nhầm.
 | **`python mosaic.py embed refresh\|status\|query\|recall [-- args]`** | **M4** | **index của kênh chậm: rebuild, trạng thái, top-k, recall HNSW vs exact** |
 | **`python mosaic.py register [--dry-run]`** | **M4** | **probe + đăng ký dataset vào `platform.datasets`** |
 | **`python mosaic.py embed-verify [--with-refresh]`** | **M4** | **nghiệm thu M4, kết thúc bằng tái hiện L0** |
+| `python mosaic.py preflight` | M5 | kiểm đĩa và volume khi stack đang tắt, chỉ đọc; `up` tự chạy lệnh này trước |
+| `python mosaic.py collect [--scope ...]` / `freshness [--json]` | M5 | lấy mẫu watermark / xem trạng thái registry |
+| `python -m tools.lakehouse.verify_m5 [--stop-worker]` | M5 | negative control của N1: tắt heartbeat hoặc dừng Connect |
+| `python mosaic.py cycle --steps dbt,collect,maintain,embed` | M5 | chạy đúng một chu kỳ refresh, dừng ở lỗi đầu tiên |
+| `python mosaic.py maintain [--layer ...] [--trial\|--expire]` | M5 | gộp file Iceberg; `--expire` phải bật tay |
+| `python mosaic.py query --text ... [--policy ...]` | M6 | top-k đã hợp nhất, kèm bằng chứng độ tươi |
+| `python mosaic.py e1 \| e2 \| e3 \| e4` | M7 | bốn thí nghiệm |
+| `python mosaic.py tags [--domain ...]` | M8 | đồng bộ và lan truyền tag, thử chốt chặn embedding |
+| `python mosaic.py test-domain --domain jobmarket` | M8 | kích hoạt và thử domain thứ hai |
 
 ---
 
@@ -946,11 +973,16 @@ Nêu rõ, theo quy tắc báo cáo của dự án.
   `domains/ecommerce/ddl/postgres.sql` chỉ có hiệu lực với volume mới. Lưu ý tương tự áp dụng cho
   `REPLICA IDENTITY FULL`.
 - Nhánh withheld-commit của `bronze-verify replay` (xem 5.5).
-- Iceberg maintenance chưa tồn tại; dbt chưa có lịch.
-- Các profile `gov`, `orch`, `console` chưa từng được bật.
-- Mọi thứ vẫn ở quy mô `small` (~86k dòng seed cộng phần tăng từ load generator).
-- M4: planner ở 100k vector có tự chọn HNSW không; lan truyền tag N3; ghi watermark vào
-  `platform.watermarks` (M5); baseline post-filter của E4 (xem 7.9).
+- `expire_snapshots` mới chạy trên bảng giả, `remove_orphan_files` chưa chạy; dbt chưa có lịch.
+- Các profile `gov` (OPA, Marquez) và `orch` (Airflow) chưa từng được bật. Không có script nào tạo database
+  `marquez` và `airflow` mà hai profile này cần.
+- Không có policy Rego nào; masking theo role lúc truy vấn chưa tồn tại. Bảng `platform.query_audit` có schema nhưng
+  chưa có code nào ghi vào.
+- So sánh truy vấn trước và sau `ANALYZE` (GR1 §4.5) chưa đo.
+- Mốc 10 triệu dòng của GR1 §4.5 chưa đạt (cao nhất 8.317.313).
+
+*(Cập nhật 2026-12-22. Bốn mục đã đóng kể từ bản trước: compaction, profile `console`, quy mô lớn hơn `small`, và
+các việc M4 để lại gồm planner tự chọn HNSW ở 100k vector, lan truyền tag, ghi watermark, baseline post-filter.)*
 
 ---
 
@@ -966,6 +998,9 @@ Máy đọc được, append-only, mỗi dòng một object JSON. Đây là th�
 | `experiments/results/bronze_events.jsonl` | `bronze-verify` | các lần chạy exactly-once, Spark-replay và latency |
 | `experiments/results/lakehouse_events.jsonl` | `tools.lakehouse.reconcile` | số missing / extra / differing từng bảng |
 | `experiments/results/e1_cdc_events.jsonl` | `e1` | một entry mỗi phase của E1, kể cả lần DDL fail; `--phase report` đọc entry mới nhất của mỗi phase |
+| `experiments/results/e4_runs.jsonl`, `e4_pools.jsonl` | `e4` (từ 2026-12-22) | sự kiện của từng lần chạy (sản phẩm bị đổi, chi phí, số câu lệnh) và tập ứng viên thô của từng truy vấn; `e4 --analyze` tính lại báo cáo từ hai file này |
+| `experiments/results/e4_fusion.jsonl` | `e4` (bản cũ, tới 2026-12-22) | mỗi lượt hai dòng: trạng thái trước kèm pha idle, rồi pha stockout; có danh sách khoá của từng policy |
+| `.seed/full/runtime/experiments/results/` | `e2`, `e3` ở phiên `full` | ledger của phiên độc lập, không nằm trong thư mục kết quả chính |
 | `experiments/results/embedding_events.jsonl` | `embed refresh` / `embed recall` / `embed-verify` | mỗi refresh (snapshot đã pin, số dòng, `refreshed_at`, tuổi lúc ra đời, thời gian từng giai đoạn, model revision, kết quả guard, kể cả lần bị từ chối), mỗi lần đo recall, mỗi lần nghiệm thu |
 
 Tính đến 2026-09-08, ledger restart có 5 entry: 3 `restart-safety` (pass, inconclusive, pass) và 2
