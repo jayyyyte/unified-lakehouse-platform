@@ -26,10 +26,6 @@
         "strict_required_status_checks_policy": true,
         "required_status_checks": [{"context": "Verify changes", "integration_id": 15368}]
       }
-    },
-    {
-      "type": "copilot_code_review",
-      "parameters": {"review_draft_pull_requests": false, "review_on_push": true}
     }
   ]
 }

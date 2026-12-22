@@ -1,0 +1,66 @@
+name: AI review
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  request-review:
+    # Only the owner's ready PRs use the owner's reviewer quota.
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      # This job uses the base branch workflow and never checks out PR code.
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const pr = context.payload.pull_request;
+            const issue = {owner, repo, issue_number: pr.number};
+            const pull = {owner, repo, pull_number: pr.number};
+            const sha = pr.head.sha;
+            const codex = 'chatgpt-codex-connector[bot]';
+            const marker = `<!-- codex-review:${sha} -->`;
+            const comments = () => github.paginate(github.rest.issues.listComments, {...issue, per_page: 100});
+            const reviews = () => github.paginate(github.rest.pulls.listReviews, {...pull, per_page: 100});
+            const hasReview = async () => (await reviews()).some(r => r.user?.login === codex && r.commit_id === sha);
+            if (await hasReview()) return;
+
+            let request = (await comments()).find(c => c.user?.login === 'github-actions[bot]' && c.body.includes(marker));
+            if (!request) {
+              ({data: request} = await github.rest.issues.createComment({
+                ...issue, body: `@codex review\n\n${marker}`
+              }));
+            }
+            const started = Date.parse(request.created_at);
+            for (;;) {
+              const {data: current} = await github.rest.pulls.get(pull);
+              if (current.state !== 'open' || current.draft || current.head.sha !== sha) return;
+              if (await hasReview()) return;
+
+              const replies = (await comments()).filter(c => c.user?.login === codex && c.id > request.id);
+              if (replies.some(c => /no (major |actionable )?(issues|findings)|didn.t find any|looks good/i.test(c.body))) return;
+              const unavailable = replies.some(c => /(?:reached|exceeded|hit|out of).{0,60}(?:limit|quota|credits)|unable to review|review is unavailable/i.test(c.body));
+              const reactions = await github.paginate(github.rest.reactions.listForIssueComment, {
+                owner, repo, comment_id: request.id, per_page: 100
+              });
+              if (reactions.some(r => r.user?.login === codex && r.content === '+1')) return;
+              const acknowledged = reactions.some(r => r.user?.login === codex && r.content === 'eyes');
+              // Allow an acknowledged review longer to finish before treating it as unavailable.
+              const deadline = started + (acknowledged ? 45 : 15) * 60_000;
+              if (unavailable || Date.now() >= deadline) break;
+              await new Promise(resolve => setTimeout(resolve, 60_000));
+            }
+            core.info('Codex reported unavailability or timed out. Requesting Copilot.');
+            await github.rest.pulls.requestReviewers({...pull, reviewers: ['copilot-pull-request-reviewer[bot]']});
