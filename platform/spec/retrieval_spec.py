@@ -129,6 +129,15 @@ class EmbeddingIndex:
     EMBEDDING = "embedding"
     REFRESHED_AT = "refreshed_at"   # watermark of the data read (M4-A3)
     EMBEDDED_AT = "embedded_at"     # wall clock of the job, for diagnosis only
+    CONTENT_HASH = "content_hash"   # of the text embedded, to tell later whether it changed
+
+    @property
+    def content_hash_sql(self) -> str:
+        """Trino expression over the source columns, used both when an index is built and when
+        it is queried: equal hashes mean the vector still describes the current text (M6-A6).
+        JSON keeps NULL, '' and column boundaries apart. Change detection only, not security."""
+        parts = ", ".join(f"CAST({c} AS varchar)" for c in self.text)
+        return f"lower(to_hex(md5(to_utf8(json_format(CAST(ARRAY[{parts}] AS JSON))))))"
 
 
 @dataclass(frozen=True)
@@ -190,7 +199,8 @@ def _parse_index(raw: dict, where: str, datasets: dict[str, Dataset], domain: st
     if idx.get("method", "hnsw") != "hnsw":
         raise SpecError(f"{where}.index.method: only hnsw is supported")
     key = _ident(src["key"], f"{where}.source.key")
-    reserved = {EmbeddingIndex.EMBEDDING, EmbeddingIndex.REFRESHED_AT, EmbeddingIndex.EMBEDDED_AT}
+    reserved = {EmbeddingIndex.EMBEDDING, EmbeddingIndex.REFRESHED_AT, EmbeddingIndex.EMBEDDED_AT,
+                EmbeddingIndex.CONTENT_HASH}
     for c in [*text, *snapshot]:
         _ident(c, f"{where}.source")
     clash = reserved & {key, *snapshot}

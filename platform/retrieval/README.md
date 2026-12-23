@@ -10,9 +10,9 @@ Policies:
 | `rrf` | the baseline of Cormack et al. (2009). Rank position only; no freshness term. |
 | `weighted` | fixed channel weights (alpha, beta from `fusion.weights`), still no freshness term. |
 | `post_filter` | RRF followed by an eligibility check on the live source, for the pooled keys only. |
-| `freshness_weighted` | the fresher channel confirms, attenuates or refutes each index hit; age counts only as lag behind the freshest channel. See ADR 0011. |
+| `freshness_weighted` | the fresher channel confirms or refutes each index hit, and attenuates it when the embedded text has changed (`content_hash`); age counts only as lag behind the freshest channel. See ADR 0011. |
 
-`freshness_weighted` equals `weighted` as long as nothing has changed since the index was built, however
+`freshness_weighted` equals `weighted` as long as no text or eligibility changed since the index was built, however
 old the index is. It never contacts the source, so it cannot see a change that Gold has not absorbed yet.
 
 Every result carries provenance: which channels contributed, the rank within each, the weight applied,

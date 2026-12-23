@@ -46,7 +46,7 @@ class EvidenceFusion(unittest.TestCase):
 
     def test_nothing_changed_means_plain_rrf_however_old_the_index_is(self):
         for sql, ann, _ in self.pools():
-            facts = {key: (True, OLD) for key in range(200)}
+            facts = {key: (True, OLD, False) for key in range(200)}
             for proof in (after(seconds=1), after(hours=1), after(days=400)):
                 for kind in ("exponential", "linear", "step"):
                     self.assertEqual(keys(run(sql, ann, facts, sql_proof=proof, kind=kind)),
@@ -54,20 +54,20 @@ class EvidenceFusion(unittest.TestCase):
 
     def test_an_entity_gold_calls_ineligible_never_returns_at_any_age(self):
         for sql, ann, dead in self.pools():
-            facts = {key: (key not in dead, after(seconds=30) if key in dead else OLD) for key in range(200)}
+            facts = {key: (key not in dead, after(seconds=30) if key in dead else OLD, False) for key in range(200)}
             for proof in (after(minutes=1), after(minutes=6), after(days=16)):
                 got = keys(run(sql, ann, facts, sql_proof=proof))
                 self.assertFalse(dead & set(got))
                 self.assertEqual(len(got), 10)
 
     def test_staleness_alone_never_empties_an_answer(self):
-        facts = {1: (True, after(days=399))}
+        facts = {1: (True, after(days=399), True)}
         for kind in ("exponential", "linear", "step"):
             for sql_proof, ann_proof in ((after(days=400), T0), (None, T0), (after(days=400), None), (None, None)):
                 self.assertEqual(keys(run([], [1], facts, sql_proof=sql_proof, ann_proof=ann_proof, kind=kind)), [1])
 
     def test_without_any_proof_the_channels_are_equal_but_newer_rows_still_count(self):
-        facts = {1: (False, after(seconds=5)), 2: (True, OLD), 3: (False, OLD)}
+        facts = {1: (False, after(seconds=5), False), 2: (True, OLD, False), 3: (False, OLD, False)}
         hits = run([2], [1, 2, 3], facts, sql_proof=None, ann_proof=None)
         self.assertEqual(keys(hits), [2, 3])            # 1 is refuted by its own newer row, 3 cannot be checked
         by_key = {hit["key"]: hit["channels"] for hit in hits}
@@ -78,27 +78,34 @@ class EvidenceFusion(unittest.TestCase):
         self.assertEqual(run([], [7], {}), [])
         self.assertEqual(keys(run([], [7], {}, sql_proof=None)), [7])
 
-    def test_changed_entities_are_attenuated_between_one_and_the_floor(self):
+    def test_only_a_different_text_is_attenuated_and_always_by_the_floor(self):
         floor = fusion.rank_floor(K, DEPTH)
-        weights = []
-        for gap in (dt.timedelta(seconds=1), dt.timedelta(minutes=10), dt.timedelta(days=9)):
-            hit, = run([], [1], {1: (True, T0 + gap)}, sql_proof=after(days=10))
-            self.assertEqual(hit["channels"]["ann"]["evidence"], "changed")
-            weights.append(hit["channels"]["ann"]["weight"])
-        self.assertTrue(1.0 > weights[0] > weights[1] > weights[2])
-        self.assertAlmostEqual(weights[2], floor)
+        for gap in (dt.timedelta(seconds=1), dt.timedelta(days=9)):
+            for proofs in ({}, {"sql_proof": None, "ann_proof": None}):
+                for content_changed, evidence, weight in ((True, "changed", floor), (False, "confirmed", 1.0)):
+                    hit, = run([], [1], {1: (True, T0 + gap, content_changed)}, **proofs)
+                    self.assertEqual(hit["channels"]["ann"]["evidence"], evidence)
+                    self.assertAlmostEqual(hit["channels"]["ann"]["weight"], weight)
         self.assertAlmostEqual(floor / (K + 1), 1 / (K + DEPTH))    # first place, floored, equals last place
+
+    def test_an_ineligible_entity_is_refuted_whatever_its_text_says(self):
+        for content_changed in (True, False, None):
+            self.assertEqual(run([], [1], {1: (False, after(seconds=5), content_changed)}), [])
+
+    def test_without_a_text_to_compare_the_hit_is_unchecked(self):
+        hit, = run([], [1], {1: (True, OLD, None)})
+        self.assertEqual(hit["channels"]["ann"]["evidence"], "unchecked")
 
     def test_only_the_lag_behind_the_freshest_channel_counts(self):
         # Gold trails the index here, which one index refresh against a cached proof can produce.
         hits = {hit["key"]: hit["channels"] for hit in
-                run([1], [2], {2: (True, OLD)}, sql_proof=T0 - dt.timedelta(seconds=150), ann_proof=T0)}
+                run([1], [2], {2: (True, OLD, None)}, sql_proof=T0 - dt.timedelta(seconds=150), ann_proof=T0)}
         self.assertAlmostEqual(hits[1]["sql"]["weight"], fusion.decay("exponential", 0.5))
         self.assertEqual(hits[2]["ann"]["weight"], 1.0)
         self.assertEqual(hits[2]["ann"]["evidence"], "unchecked")
 
     def test_weights_and_baselines(self):
-        facts = {1: (True, OLD), 2: (True, OLD)}
+        facts = {1: (True, OLD, False), 2: (True, OLD, False)}
         self.assertEqual(keys(run([1], [2], facts, alpha=2.0)), [1, 2])
         self.assertEqual(keys(run([1], [2], facts, beta=2.0)), [2, 1])
         self.assertEqual(keys(run([1], [2], None, policy="weighted", beta=2.0)), [2, 1])

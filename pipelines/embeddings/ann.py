@@ -27,8 +27,9 @@ E = EmbeddingIndex
 RESULT_MARKER = "@@RESULT "   # machine-readable line for host-side tools
 
 
-def _search_sql(ix: EmbeddingIndex, select_snapshot: bool = True) -> str:
+def _search_sql(ix: EmbeddingIndex, select_snapshot: bool = True, content_hash: bool = False) -> str:
     extra = "".join(f", {c}" for c in ix.snapshot) if select_snapshot else ""
+    extra += f", {E.CONTENT_HASH}" if content_hash else ""
     return (f"SELECT {ix.key}, 1 - ({E.EMBEDDING} <=> %(q)s::vector) AS similarity{extra}, "
             f"{E.REFRESHED_AT} FROM {ix.target.table} "
             f"ORDER BY {E.EMBEDDING} <=> %(q)s::vector LIMIT %(k)s")

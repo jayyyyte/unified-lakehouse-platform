@@ -64,8 +64,9 @@ def read_source(ix: EmbeddingIndex) -> dict:
     pinned = f" FOR VERSION AS OF {snap[0]}" if snap else ""
     cols = [ix.key, *ix.text, *ix.snapshot]
     inner = ", ".join(cols)
-    sql = (f"SELECT {inner}, _wm, _n_all FROM ("
+    sql = (f"SELECT {inner}, _wm, _n_all, _hash FROM ("
            f"SELECT {inner}, max({ts}) OVER () AS _wm, count(*) OVER () AS _n_all, "
+           f"{ix.content_hash_sql} AS _hash, "
            f"({ix.eligible or 'TRUE'}) AS _eligible FROM {src.relation}{pinned}"
            f") WHERE _eligible")
     columns, rows = db.trino(sql)
@@ -79,6 +80,7 @@ def read_source(ix: EmbeddingIndex) -> dict:
         "columns": cols,
         "types": {c: types[c] for c in cols},
         "rows": [r[:n] for r in rows],
+        "hashes": [r[n + 2] for r in rows],
         "watermark": db.parse_ts(rows[0][n]),
         "rows_source": int(rows[0][n + 1]),
         "snapshot_id": snap[0] if snap else None,
@@ -108,7 +110,7 @@ def publish(conn, ix: EmbeddingIndex, data: dict, vectors, embedded_at: dt.datet
     build = f"{table}__build"
     key_type = db.pg_type(data["types"][ix.key])
     snap_defs = [f"{c} {db.pg_type(data['types'][c])}" for c in ix.snapshot]
-    copy_cols = [ix.key, E.EMBEDDING, *ix.snapshot, E.REFRESHED_AT, E.EMBEDDED_AT]
+    copy_cols = [ix.key, E.EMBEDDING, *ix.snapshot, E.CONTENT_HASH, E.REFRESHED_AT, E.EMBEDDED_AT]
     snap_pos = [data["columns"].index(c) for c in ix.snapshot]
     timings = {}
     with conn.cursor() as cur:
@@ -120,11 +122,11 @@ def publish(conn, ix: EmbeddingIndex, data: dict, vectors, embedded_at: dt.datet
             f"{ix.key} {key_type} PRIMARY KEY, "
             f"{E.EMBEDDING} vector({ix.dimensions}) NOT NULL"
             + "".join(f", {d}" for d in snap_defs)
-            + f", {E.REFRESHED_AT} TIMESTAMPTZ NOT NULL, {E.EMBEDDED_AT} TIMESTAMPTZ NOT NULL)")
+            + f", {E.CONTENT_HASH} TEXT NOT NULL, {E.REFRESHED_AT} TIMESTAMPTZ NOT NULL, {E.EMBEDDED_AT} TIMESTAMPTZ NOT NULL)")
         t0 = time.time()
         with cur.copy(f"COPY {schema}.{build} ({', '.join(copy_cols)}) FROM STDIN") as cp:
-            for row, vec in zip(data["rows"], vectors):
-                cp.write_row([row[0], to_pgvector(vec), *[row[i] for i in snap_pos],
+            for row, vec, digest in zip(data["rows"], vectors, data["hashes"], strict=True):
+                cp.write_row([row[0], to_pgvector(vec), *[row[i] for i in snap_pos], digest,
                               data["watermark"], embedded_at])
         timings["copy"] = time.time() - t0
         t0 = time.time()
