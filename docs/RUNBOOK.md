@@ -72,12 +72,15 @@ Kiểm tra lại mappings sau khi đổi SQL. Job đồng bộ lại cạnh line
 của riêng domain đó trong một transaction rồi tính lại toàn bộ tag lan truyền
 (không ảnh hưởng domain khác và không để sót tag/cạnh cũ).
 
+Từ 2026-12-23, index lưu thêm `content_hash`. Index dựng trước đó làm `query` báo lỗi `built before content hashes
+existed`. Chạy một lần cho mỗi domain: `python mosaic.py embed refresh -- --domain <domain>`.
+
 ## Đo tải
 
 `python mosaic.py e4` chạy quy trình ở [ADR 0011](adr/0011-evidence-based-fusion.md), mất khoảng 25 phút
-với ba lượt. Lệnh tự refresh hai kênh; điều duy nhất cần là **không có tác nhân ghi nào khác**. Bài đo đổi tạm
-tồn kho và giá của vài chục sản phẩm rồi khôi phục cả giá trị lẫn timestamp, kể cả khi lỗi giữa chừng. Nếu
-tiến trình bị tắt cứng thì phần khôi phục không chạy: xem các sự kiện `S1`, `S3`, `S4` cuối cùng trong
+với ba lượt (thêm khoảng 10 phút cho hai kịch bản đổi mô tả S6, S7; `e4 --only text` chỉ chạy hai kịch bản đó). Lệnh tự refresh hai kênh; điều duy nhất cần là **không có tác nhân ghi nào khác**. Bài đo đổi tạm
+tồn kho, giá, tên, mô tả và nhóm hàng của vài chục sản phẩm rồi khôi phục cả giá trị lẫn timestamp, kể cả khi lỗi giữa chừng. Nếu
+tiến trình bị tắt cứng thì phần khôi phục không chạy: xem các sự kiện `S1`, `S3`, `S4`, `S6`, `S7` cuối cùng trong
 `experiments/results/e4_runs.jsonl` để biết sản phẩm nào bị đổi. Pha S5 chạy `loadgen` 60 giây và **không** được
 hoàn tác. `e4 --quick --trials 1` là bản rút gọn, bỏ lần đợi thật và pha S5. `e4 --analyze` tính lại báo cáo từ dữ liệu
 đã ghi, không cần stack. Log của dbt và embed nằm ở `logs/e4.log`. Chạy reconcile sau lần đo. `python -m tools.lakehouse.verify_m5` tạm tắt

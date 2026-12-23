@@ -55,7 +55,7 @@ hypotheses fixed in advance now shows where it helps and where it does not.")*
 | **M3** | **Medallion on Iceberg: Spark Bronze, dbt-trino Silver/Gold** | **done, verified 2026-10-05 (mới so với lần briefing M2)** |
 | **M4** | **Embedding pipeline (kênh chậm) + đăng ký dataset** | **done, verified 2026-10-16: L0 tái hiện end-to-end; quyết định ở ADR 0006** |
 | M5 | N1 Freshness Registry | đã chạy và kiểm chứng trên hai domain, chạy lại 2026-12-22 |
-| M6 | N2 Retrieval + fusion | có tác dụng khi Gold đã cập nhật; **không hơn RRF khi Gold chưa biết** (ADR 0011, chờ duyệt) |
+| M6 | N2 Retrieval + fusion | có tác dụng khi Gold đã cập nhật; **không hơn RRF khi Gold chưa biết** (ADR 0011, tạm duyệt) |
 | M7 | Thí nghiệm E1–E4 | E1 xong 2026-11-17, E4 đo lại 2026-12-22 với 40 truy vấn. E2, E3 là thí điểm trên 8,3 triệu dòng |
 | M8 | N3 governance, `jobmarket`, console | lan truyền tag, domain thứ hai, console đã chạy; **chưa có OPA và 5 role** |
 
@@ -206,6 +206,8 @@ Trả lời thẳng. Đừng nói giảm đi.
 - Bản sửa publication được áp **bằng tay lên database đang chạy**; phần sửa trong DDL chỉ có hiệu lực
   với volume mới.
 - **N2 chỉ hơn RRF khi Gold đã cập nhật** (mục 5). Đừng nói "fusion của em tốt hơn RRF" mà không nói kèm điều kiện này.
+- Fusion **không nhanh hơn** post-filter (92 so với 90 ms, đo 2026-12-23). Lợi thế là không đọc nguồn sống.
+- Khi mô tả sản phẩm chỉ sửa nhẹ, fusion phạt quá tay (nDCG giảm 0,023). Đang tìm cách phạt tốt hơn.
 - E4 không đo độ phù hợp với người dùng: kênh SQL đang xếp theo số lượng tồn kho. Nó cũng chưa đo tải đồng thời.
 - Compaction của Iceberg đã chạy trên bảng thật; xoá snapshot cũ mới thử trên bảng giả. Chưa có lịch chạy dbt:
   Gold chỉ tươi bằng lần chạy `python mosaic.py dbt` hoặc `cycle` gần nhất.

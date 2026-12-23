@@ -3,7 +3,16 @@
 **Ghi chép theo ngày và theo milestone: đã xây gì, kiểm chứng thế nào, và mỗi lần chạy thực sự đo
 được gì.**
 
-Last updated: 2026-12-22 · M0–M8 + rà soát tổng thể
+Last updated: 2026-12-23 · M0–M8 + rà soát tổng thể
+
+### 2026-12-23 · Chỉ phạt khi văn bản đổi; E4 thêm S6, S7
+
+- Index lưu `content_hash` của văn bản đã embed; runner so với Gold hiện tại. Index cũ phải `embed refresh` một lần mỗi domain.
+- S0–S5 chấm lại trên tập ứng viên ngày 22/12: nDCG khi đổi giá 0,992 → 1,000, khi có tải tự nhiên 0,977 → 1,000, stale-hit vẫn 0.
+- Kịch bản mới: thay hẳn nội dung, sai nội dung@10 0,099 (RRF) → 0,019. Sửa nhẹ mô tả, nDCG **giảm** 0,023. Giả thuyết H8 bị bác bỏ.
+- Đính chính: fusion không còn nhanh hơn post-filter (92 so với 90 ms). Lợi thế là không đọc nguồn.
+- Unit test 27/27. Mô tả sản phẩm khôi phục đúng 1000/1000, `reconcile` khớp. Chi tiết: [ADR 0011, mục E](adr/0011-evidence-based-fusion.md).
+- N4 hoãn, thiết kế ghi ở mục D của cùng ADR.
 
 ### 2026-12-22 · Rà soát tổng thể, fusion theo bằng chứng, E4 bản 2
 
@@ -166,7 +175,7 @@ trích từ output thật, không bao giờ trích từ kỳ vọng.
 | **M3** | Medallion on Iceberg (Spark Bronze, dbt-trino Silver/Gold) | **done, verified** | **2026-10-05** | `bronze-verify exactly-once` + `replay` PASS; đo KPI latency; `reconcile` khớp tuyệt đối sau MERGE dưới tải |
 | **M4** | Trino federation + embedding pipeline | **done, verified** | **2026-10-16** | `embed-verify --with-refresh` 7/7 PASS: counts, semantics, recall (plan đã kiểm), guard, no drift, **L0 stale hit**, L0 fixed; `register` 14 dataset |
 | **M5** | N1 Freshness Registry | **done, verified**; chạy lại 2026-12-22 sau các bản sửa 15/12 | **2026-12-13** | 21/21 dataset có `complete_through`; đủ bốn trạng thái; negative control tắt heartbeat MySQL; dừng và khôi phục Connect |
-| **M6** | N2 Retrieval + fusion engine | **đo được là có tác dụng khi Gold đã cập nhật**; ADR 0011 chờ duyệt | — | [E4 bản 2](../experiments/results/e4_evidence_report.md): stale-hit 0,104 → 0 ở mọi tuổi, 0 câu lệnh tới OLTP. Không hơn RRF khi Gold chưa biết |
+| **M6** | N2 Retrieval + fusion engine | **đo được là có tác dụng khi Gold đã cập nhật**; ADR 0011 tạm duyệt | — | [E4 bản 2](../experiments/results/e4_evidence_report.md): stale-hit 0,104 → 0 ở mọi tuổi, 0 câu lệnh tới OLTP. Không hơn RRF khi Gold chưa biết |
 | M7 | Experiments E1–E4 | **E1, E4 done**; E2, E3 là thí điểm | E1: **2026-11-17**, E4: **2026-12-22** | [E1](../experiments/results/e1_cdc_report.md); [E2/E3](../experiments/results/e2_e3_full_report.md) trên 8.317.313 dòng, dưới mốc 10 triệu; [E4 bản 2](../experiments/results/e4_evidence_report.md) |
 | M8 | N3 governance, `jobmarket` domain, console | một phần | — | Lan truyền tag, `test-domain`, console đã chạy 2026-12-13. **Chưa có** OPA và 5 role của GR1 Table 4.6 |
 
