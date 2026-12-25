@@ -56,8 +56,15 @@ def fetch(spec, text, policy="freshness_weighted", *, oracle=False):
         vec = to_pgvector(encoder(ix.model, ix.dimensions).encode([text])[0])
     with _timed(timings, "ann"), db.pg(ix.target.database) as conn, conn.cursor() as cur:
         _set_path(cur, False, max(80, depth))
-        cur.execute(_search_sql(ix, select_snapshot=False), {"q": vec, "k": depth})
-        ann = [(r[0], r[-1]) for r in cur.fetchall()]
+        try:
+            cur.execute(_search_sql(ix, select_snapshot=False, content_hash=True), {"q": vec, "k": depth})
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) != "42703":       # undefined_column
+                raise
+            raise RuntimeError(f"index {ix.target.id} was built before content hashes existed; "
+                               f"run `embed refresh` for domain {spec.domain}") from exc
+        found = cur.fetchall()
+        ann, embedded = [(r[0], r[-1]) for r in found], {r[0]: r[-2] for r in found}
         if oracle:
             _set_path(cur, True, max(80, depth))
             cur.execute(_search_sql(ix, select_snapshot=False), {"q": vec, "k": depth * 2})
@@ -65,14 +72,23 @@ def fetch(spec, text, policy="freshness_weighted", *, oracle=False):
     need_facts = oracle or policy == "freshness_weighted"
     with _timed(timings, "sql"):
         # One statement returns the ranked list and, for freshness_weighted, what this
-        # channel knows about every index hit, including those it would not rank itself.
-        evidence = f" UNION SELECT * FROM facts WHERE id IN ({_key_list(ann)})" if need_facts else ""
-        _, rows = db.trino(f"WITH facts(id, value_, ok, stamp) AS ({ch['sql']['query']}), "
-                           "ranked AS (SELECT * FROM facts WHERE ok "
-                           f"ORDER BY value_ DESC, id LIMIT {depth}) "
-                           f"SELECT * FROM ranked{evidence}")
+        # channel knows about every index hit, including those it would not rank itself, with
+        # the hash of the text the index would embed today.
+        query = (f"WITH facts(id, value_, ok, stamp) AS ({ch['sql']['query']}), "
+                 f"ranked AS (SELECT * FROM facts WHERE ok ORDER BY value_ DESC, id LIMIT {depth})")
+        if need_facts:
+            hits = _key_list(ann)
+            query += (f", content(id, hash) AS (SELECT {ix.key}, {ix.content_hash_sql} "
+                      f"FROM {ix.source.relation} WHERE {ix.key} IN ({hits})) "
+                      "SELECT f.*, c.hash FROM (SELECT * FROM ranked UNION "
+                      f"SELECT * FROM facts WHERE id IN ({hits})) f LEFT JOIN content c ON c.id = f.id")
+        else:
+            query += " SELECT * FROM ranked"
+        _, rows = db.trino(query)
     if need_facts:
-        facts = {key: (bool(ok), db.parse_ts(ts)) for key, _, ok, ts in rows}
+        facts = {r[0]: (bool(r[2]), db.parse_ts(r[3]),
+                        r[4] != embedded[r[0]] if r[4] is not None and r[0] in embedded else None)
+                 for r in rows}
     ranked = [(r[0], None) for r in sorted((r for r in rows if r[2]), key=_rank_key)[:depth]]
     ids = {"sql": ch["sql"]["dataset"], "ann": ix.target.id}
     with _timed(timings, "registry"), db.pg(db.PLATFORM_DB) as conn:

@@ -116,6 +116,20 @@ class Watermarks(unittest.TestCase):
                 with self.assertRaises(SpecError, msg=bad):
                     load(Path(tmp), "ecommerce")
 
+    def test_content_hash_covers_exactly_the_embedded_columns(self):
+        ix = load(ROOT / "domains", "ecommerce").index(None)
+        for column in ix.text:
+            self.assertIn(f"CAST({column} AS varchar)", ix.content_hash_sql)
+        for column in ix.snapshot:
+            self.assertNotIn(column, ix.content_hash_sql)
+
+    def test_v2_is_frozen_as_it_was_measured(self):
+        from experiments.fusion_history import v2
+        t0 = dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)
+        proofs, facts = {"sql": t0, "ann": t0}, {1: (True, t0 + dt.timedelta(hours=9)), 2: (True, t0), 3: (False, t0)}
+        hits = v2([], [(k, t0) for k in (1, 3, 2)], facts, proofs, {"sql": 300, "ann": 1800}, k=60, depth=50, limit=10)
+        self.assertEqual([h["key"] for h in hits], [2, 1])
+
     def test_reader_does_not_return_command_tags_as_rows(self):
         self.assertIn("-q", PostgresSession._reader_argv(SimpleNamespace(database="any")))
 

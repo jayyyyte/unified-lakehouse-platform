@@ -1,6 +1,14 @@
 # Implementation status (Trạng thái implement)
 
-**Cập nhật 2026-12-22.** Đã viết lại fusion ([ADR 0011](adr/0011-evidence-based-fusion.md), chờ duyệt) và đo lại E4 với 40 truy
+**Cập nhật 2026-12-25.** Chốt phạm vi theo bài toán trong đặc tả v1.2, mục 2.9, và vẽ lại [sơ đồ kiến trúc](diagrams/system-architecture.md).
+Bốn yêu cầu mới, **chưa có code**: FR-LH-13, FR-FUS-10, FR-OPS-07, FR-EXP-07. Finding 30 ảnh hưởng tới kết luận của E4, cần xử lý
+trước khi viết phần kết quả.
+
+**Cập nhật 2026-12-23.** ADR 0011 được tạm duyệt. Fusion giờ chỉ phạt khi văn bản được embed đã đổi (`content_hash`): đổi giá hay tồn
+kho không còn làm giảm nDCG; kết quả sai nội dung giảm từ 9,9% xuống 1,9%. Mức phạt vẫn quá nặng với sửa nhẹ
+([ADR 0011, mục E](adr/0011-evidence-based-fusion.md)).
+
+**Cập nhật 2026-12-22.** Đã viết lại fusion ([ADR 0011](adr/0011-evidence-based-fusion.md)) và đo lại E4 với 40 truy
 vấn. Khi Gold đã biết về thay đổi, stale-hit@10 giảm từ 0,104 xuống 0 mà không đọc OLTP. Khi Gold chưa biết, fusion không hơn
 RRF. Còn thiếu lớn nhất: báo cáo GR2, OPA với 5 role. Thứ tự ưu tiên ở [REVIEW-2026-12-22](REVIEW-2026-12-22.md); việc đã làm
 trong phiên ở [SESSION-2026-12-22](SESSION-2026-12-22.md). Lần cập nhật trước, 2026-12-13, khôi phục stack và chạy N1, N2 trên hai domain.
@@ -33,7 +41,7 @@ này là một **snapshot** và bị ghi đè liên tục; còn lịch sử theo
 | **M3** | Medallion on Iceberg | Spark ghi Bronze, dbt-trino ghi Silver/Gold | **done, verified**: Bronze exactly-once với *cả hai* nguồn replay; đo được KPI latency end-to-end; Silver khớp nguồn sống từng dòng sau các MERGE incremental dưới tải; Gold khớp các số tổng hợp từ nguồn sống |
 | **M4** | Trino federation + embedding pipeline | Kênh chậm (vector index) + đăng ký dataset | **done, verified**: index chỉ chứa thực thể đủ điều kiện lúc refresh kèm ảnh chụp fact nhanh; **L0 tái hiện end-to-end**; 14 dataset đã đăng ký. Quyết định: [ADR 0006](adr/0006-m4-embedding-pipeline.md) |
 | M5 | N1 Freshness Registry | CDC, bảng, vector | **Đã kiểm chứng** bốn trạng thái, cache anchor, no-op build, negative control MySQL, dừng và khôi phục worker. Đã dùng dừng có kiểm soát cho phép thử mất heartbeat. |
-| M6 | N2 Retrieval + fusion engine | SQL, ANN, RRF, post-filter, freshness-weighted | Đã chạy trên hai domain. Công thức mới ở [ADR 0011](adr/0011-evidence-based-fusion.md), **chờ duyệt**. Có tác dụng khi Gold đã cập nhật, không hơn RRF khi Gold chưa biết |
+| M6 | N2 Retrieval + fusion engine | SQL, ANN, RRF, post-filter, freshness-weighted | Đã chạy trên hai domain. Công thức mới ở [ADR 0011](adr/0011-evidence-based-fusion.md), tạm duyệt 2026-12-23. Có tác dụng khi Gold đã cập nhật, không hơn RRF khi Gold chưa biết |
 | M7 | Experiments E1–E4 | [E1](../experiments/results/e1_cdc_report.md), [E2/E3 full](../experiments/results/e2_e3_full_report.md), [E4 bản 2](../experiments/results/e4_evidence_report.md) | Đã chạy cả bốn. E2 dưới mốc 10 triệu dòng của GR1. E4 bản 2: 40 truy vấn, 3 lượt, giả thuyết chốt trước. |
 | M8 | N3, jobmarket, console | lineage, guard, demo, API | Đã kiểm tra lan truyền tag trên các phép chiếu khai báo, đóng và mở lại tin, dashboard, GET watermarks và POST query. POST stockout trả 403, 404 trong hai thử nghiệm âm và 200 với bảng tạm rollback. **Chưa có OPA và 5 role**, nên chưa đạt tiêu chí nghiệm thu M8 của SRS. |
 
@@ -88,7 +96,7 @@ gồm cả check mới `bronze stream`.
 - Chưa expire snapshot thật hoặc chạy remove_orphan_files. Thử nghiệm GC chỉ dùng bảng giả.
 - Profile gov và orch chưa kiểm. Refresh vẫn chủ động qua cycle, không có lịch nền.
 - Chưa có policy Rego nào; chưa có code ghi `platform.query_audit`; chưa đo truy vấn trước và sau `ANALYZE`.
-- E4 chưa đo dữ liệu văn bản mới và tải truy vấn đồng thời.
+- E4 chưa đo tải truy vấn đồng thời. Embed lại lúc truy vấn mới là mô phỏng, chưa có code.
 - Workflow `full-stack.yml` trên GitHub Actions chưa chạy lần nào.
 
 ## Current runtime state (trạng thái đang chạy)
@@ -280,12 +288,22 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 28. **`psql` in cả command tag sau `RETURNING`** (2026-12-22). `query_rows()` nhận thừa một dòng `UPDATE n`, làm E4 bản 15/12 luôn tự
     báo lỗi. Đã thêm `-q` vào phía đọc của `PostgresSession`.
 29. **Dấu "đã đổi" của Gold quá thô cho fusion** (E4, 2026-12-22). `_src_ts` của `product_catalog` nhảy khi bất kỳ cột nào đổi. Chỉ 60
-    giây tải đã làm 37% kết quả của index mang trạng thái `changed`, dù văn bản được embed không đổi.
+    giây tải đã làm 37% kết quả của index mang trạng thái `changed`, dù văn bản được embed không đổi. **Đã sửa 2026-12-23** bằng
+    `content_hash`.
+30. **RRF có tập ứng viên hẹp cũng loại được hàng hết** (số thăm dò, 2026-12-25, tính offline trên tập ứng viên E4, chưa vào ledger).
+    Nếu kênh SQL chỉ xếp trong 50 kết quả của index và Gold đã biết hàng hết, RRF có stale-hit@10 = 0 ở S2, bằng
+    `freshness_weighted`. Lý do: với k = 60 và depth dưới 62, thực thể có ở cả hai kênh luôn đứng trên thực thể chỉ có ở một kênh.
+    `freshness_weighted` vẫn hơn khi văn bản đổi (S7: sai nội dung 0 so với 0,114). E4 cần thêm đường cơ sở này.
 
 ## Open questions (câu hỏi còn mở)
 
-- **Phần phạt `changed` trong fusion (finding 29).** Giảm nDCG 0,023 mà không giảm stale hit. Đề xuất chỉ phạt khi văn bản đổi.
-- **N4, hỏi nguồn sống khi Gold trễ quá ngưỡng.** Là cách lấp khoảng trống S1 của E4. Phần mở rộng, chưa duyệt.
+> **Backlog của công thức fusion** (7 việc, có thứ tự và tiêu chí xong): [ADR 0011, mục F](adr/0011-evidence-based-fusion.md).
+> Hoãn từ 2026-12-23 tới khi có bản nháp báo cáo GR2 và OPA tối thiểu. Công thức được giữ nguyên trong lúc viết báo cáo.
+
+- **Phạt bao nhiêu khi văn bản đổi?** Mức φ hiện tại coi sửa lỗi chính tả như viết lại toàn bộ. Ứng viên: embed lại lúc truy vấn
+  ([ADR 0011, mục E4](adr/0011-evidence-based-fusion.md)). Chưa làm.
+- **N4, hỏi nguồn sống khi Gold trễ quá ngưỡng: HOÃN** (2026-12-23), làm sau báo cáo GR2 và OPA. Thiết kế, điều kiện làm sớm và
+  tiêu chí xong: [ADR 0011, mục D](adr/0011-evidence-based-fusion.md).
 - **Điểm của kênh SQL** đang là số lượng tồn kho, không liên quan tới câu hỏi của người dùng.
 
 - **A12 đã chốt cho lần tạo mới.** Phân vùng theo tháng thay cho ngày × bucket 16.
@@ -333,12 +351,18 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 
 ## Immediate next steps (việc tiếp theo)
 
-1. Duyệt ADR 0011 và chốt ba câu hỏi đầu ở mục Open questions.
-2. Viết báo cáo GR2, gồm khảo sát tài liệu về tính mới (GR1 §5.3.4).
-3. OPA với 5 role của GR1 Table 4.6 và masking lúc truy vấn, kèm `opa test`.
-4. So sánh truy vấn trước và sau `ANALYZE` (GR1 §4.5). Đo MERGE trên layout tháng. Không thay layout của bảng đang dùng
+Thứ tự chốt ngày 2026-12-25. Công thức fusion giữ nguyên; chỉ tập ứng viên thay đổi. Báo cáo GR2 (gồm khảo sát tài liệu về tính
+mới, GR1 §5.3.4) viết song song.
+
+1. Thêm RRF có tập ứng viên hẹp làm đường cơ sở cho E4 (finding 30). Tính lại được từ tập ứng viên đã ghi, không cần bật stack.
+2. FR-FUS-10 và E5: thu hẹp kênh SQL bằng top-N, so với k-means. Viết giả thuyết trước khi đo.
+3. FR-OPS-07: `cycle` kiểm tra thứ tự và cô lập lỗi.
+4. OPA với 5 role của GR1 Table 4.6 và masking lúc truy vấn, kèm `opa test`.
+5. FR-LH-13: luật chất lượng và bảng cách ly.
+6. So sánh truy vấn trước và sau `ANALYZE` (GR1 §4.5). Đo MERGE trên layout tháng. Không thay layout của bảng đang dùng
    nếu chưa có kế hoạch chuyển đổi.
-5. Theo dõi metadata và thời gian time-travel trước khi quyết định expire lịch sử thực.
+7. N4, sau khi xong báo cáo và OPA ([ADR 0011, mục D](adr/0011-evidence-based-fusion.md)).
+8. Theo dõi metadata và thời gian time-travel trước khi quyết định expire lịch sử thực.
 
 ### Caveats to carry forward (lưu ý mang theo)
 

@@ -1031,9 +1031,10 @@ def main() -> int:
     e4 = sub.add_parser("e4", help="fusion policies under controlled staleness (ADR 0011)")
     e4.add_argument("--trials", type=int, default=3)
     e4.add_argument("--quick", action="store_true", help="skip the real-time wait and the load phase")
-    e4.add_argument("--analyze", action="store_true", help="only recompute the report of the last run")
+    e4.add_argument("--only", choices=["all", "text"], default="all", help="text: only the S6/S7 text changes")
+    e4.add_argument("--analyze", action="store_true", help="only recompute the report from recorded pools")
     e4.set_defaults(func=lambda a: _tool(
-        "experiments.e4_fusion", "--trials", str(a.trials), *(["--quick"] if a.quick else []),
+        "experiments.e4_fusion", "--trials", str(a.trials), "--only", a.only, *(["--quick"] if a.quick else []),
         *(["--analyze"] if a.analyze else [])))
     sub.add_parser("e2", help="compare two Iceberg layouts on a pinned snapshot").set_defaults(
         func=lambda _: _tool("experiments.e2_lakehouse"))

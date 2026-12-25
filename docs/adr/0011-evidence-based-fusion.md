@@ -2,7 +2,7 @@
 
 *(Evidence-based fusion: kênh mới hơn được quyền bác bỏ kênh cũ hơn; độ cũ chỉ tính theo phần chênh lệch)*
 
-**Status:** Đã hiện thực và đo, **chờ duyệt** · **Date:** 2026-12-22 · **Relates to:** GR1 §5.3 (Eq. 5.1, 5.2);
+**Status:** **Tạm duyệt 2026-12-23**, công thức có thể còn đổi (mục E) · **Date:** 2026-12-22 · **Relates to:** GR1 §5.3 (Eq. 5.1, 5.2);
 [ADR 0006](0006-m4-embedding-pipeline.md) M4-A2; [ADR 0008](0008-m5-idle-source-watermark.md);
 [REVIEW-2026-12-22](../REVIEW-2026-12-22.md) F1–F5. **Thay phần công thức freshness-weighted của**
 [ADR 0010](0010-m6-retrieval-and-fusion.md).
@@ -43,6 +43,9 @@ hỏi Gold hiện tại nói gì về đúng thực thể đó, rồi xếp nó 
 | `confirmed` | Gold mới hơn index và thực thể không đổi từ lúc refresh | β |
 | `changed` | Thực thể đã đổi sau lúc refresh nhưng vẫn đủ điều kiện | β · max(φ, g(khoảng cách hai phiên bản / T_ann)) |
 | `unchecked` | Không có bằng chứng dùng được | β · max(φ, g(độ tụt hậu của kênh / T_ann)) |
+
+> *Dòng `changed` trong bảng này đã được thay ở [mục E](#e-sửa-đổi-2026-12-23-chỉ-phạt-khi-văn-bản-đổi): từ 2026-12-23,
+> `changed` nghĩa là văn bản đã đổi, và trọng số cố định là β · φ.*
 
 "Gold mới hơn index" nghĩa là `complete_through` của Gold ≥ của index, hoặc chính dòng đó có `_src_ts` lớn hơn
 `refreshed_at`.
@@ -206,7 +209,7 @@ Báo cáo đầy đủ: [e4_evidence_report.md](../../experiments/results/e4_evi
 
 - Khi Gold đã biết, nDCG so với oracle là 0,987, bằng post-filter và cao hơn RRF (0,963).
 - **H5 đúng.** Trên 40 truy vấn, post-filter gửi 40 câu lệnh tới bảng tồn kho sống, bản này gửi 0.
-- Thời gian trung vị mỗi truy vấn: RRF 66 ms, bản này 85 ms, post-filter 105 ms. Phần tăng thêm so với RRF là 19 ms đọc bằng
+- Thời gian trung vị mỗi truy vấn *(bản 22/12; đã đổi, xem mục E3)*: RRF 66 ms, bản này 85 ms, post-filter 105 ms. Phần tăng thêm so với RRF là 19 ms đọc bằng
   chứng từ Gold. Đo với một người dùng, không có tải đồng thời.
 
 ### Phần phạt `changed` tốn mà không được gì (H4)
@@ -225,6 +228,21 @@ văn bản được embed vẫn nguyên.
 Muốn vậy, kênh SQL trong `retrieval.yaml` cần trả thêm thời điểm văn bản đổi lần cuối. Công thức hiện tại **không** bị sửa
 sau khi xem số, đúng quy tắc đã đặt.
 
+**So sánh hai quy tắc phạt** *(2026-12-23, tính lại trên tập ứng viên đã ghi, sau khi đã xem kết quả)*:
+
+| Tình huống | Quy tắc | Stale-hit | nDCG (oracle) | nDCG (nhãn) | Truy vấn bị đổi tập top 10 so với RRF |
+|---|---|---:|---:|---:|---:|
+| S3 · đổi giá | mọi thay đổi *(hiện tại)* | 0 | 0,992 | 0,407 | 28% |
+| S3 · đổi giá | chỉ khi văn bản đổi | 0 | 1,000 | 0,422 | 0% |
+| S5 · tải tự nhiên | mọi thay đổi *(hiện tại)* | 0 | 0,977 | 0,390 | 60% |
+| S5 · tải tự nhiên | chỉ khi văn bản đổi | 0 | 1,000 | 0,422 | 0% |
+
+Ở S2 hai quy tắc cho kết quả như nhau, vì việc loại hàng hết không phụ thuộc phần phạt này. Văn bản trong corpus không bao
+giờ đổi, nên bảng chỉ đo được **cái giá** của việc phạt thừa. Nó không đo được lợi ích của việc phạt khi văn bản đổi thật.
+
+Lưu ý khi làm: không dùng được `products._src_ts` để biết văn bản có đổi không, vì giá nằm cùng bảng với mô tả. Cần lưu mã băm
+của văn bản lúc embed và so với văn bản hiện tại trong Gold.
+
 ### Điều phép đo này không cho biết
 
 - **nDCG theo nhãn cho thấy kênh SQL không giúp gì về độ phù hợp.** Chỉ dùng index đạt 0,72–0,84; trộn 1:1 còn 0,41–0,44. Kênh
@@ -235,3 +253,123 @@ sau khi xem số, đúng quy tắc đã đặt.
   thật vẫn chưa đo.
 - Văn bản trong corpus không bao giờ đổi, nên chưa có gì đo trường hợp chính embedding bị lỗi thời.
 - Một máy, 1.000 sản phẩm. Vector store nằm chung máy chủ PostgreSQL với nguồn.
+
+---
+
+## D. Để làm sau: N4, hỏi nguồn sống khi Gold trễ quá ngưỡng
+
+**Trạng thái:** hoãn, ghi lại ngày 2026-12-23. **Làm khi:** đã có bản nháp báo cáo GR2 và OPA tối thiểu. Làm sớm hơn nếu giảng
+viên yêu cầu, hoặc nếu demo phải cho thấy một sản phẩm vừa hết hàng biến mất trước lần build Gold kế tiếp.
+
+**Vì sao hoãn được.** Policy `post_filter` đã xử lý đúng tình huống S1 (stale-hit 0), nên hệ thống không thiếu lời giải khi cần
+chính xác tức thời. N4 chỉ tối ưu: đọc nguồn khi cần, thay vì ở mọi truy vấn. Nó là phần mở rộng; báo cáo và OPA là cam kết.
+
+**Ý tưởng.** Mỗi truy vấn khai báo độ trễ chịu được τ. Nếu `now - complete_through(Gold) ≤ τ` thì dùng fusion hiện tại. Nếu lớn
+hơn, hỏi nguồn sống về đúng các ứng viên (câu lệnh có sẵn trong `fetch()`), rồi loại những khoá không còn đủ điều kiện.
+
+**Giới hạn phải nói rõ.** N4 giới hạn cửa sổ lỗi ở τ, không xoá nó: sản phẩm hết hàng ngay sau khi Gold build vẫn lọt trong τ.
+`τ = 0` chính là post-filter; `τ = ∞` là fusion hiện tại.
+
+**Xong khi:**
+1. τ khai báo được trong `retrieval.yaml` và ghi đè được theo từng truy vấn; câu trả lời ghi rõ có hỏi nguồn hay không.
+2. Nguồn không truy cập được thì vẫn trả kết quả từ Gold kèm cảnh báo.
+3. E4 có thêm đường cong stale-hit theo số câu lệnh tới nguồn, với nhiều giá trị τ, dưới tải có hết hàng rải đều theo thời gian.
+4. Giả thuyết được viết trước khi đo, như mục B.
+
+---
+
+## E. Sửa đổi 2026-12-23: chỉ phạt khi văn bản đổi
+
+> Mục E1 và E2 được viết **trước** khi chạy kịch bản đổi mô tả. E3 điền sau.
+
+### E1. Quyết định (M6-A6)
+
+**Bằng chứng là nội dung, không phải thời gian.** Lúc refresh, index lưu `content_hash`: mã băm của đúng các cột văn bản đã đem
+embed. Lúc truy vấn, runner tính cùng biểu thức đó trên Gold hiện tại rồi so sánh. Trạng thái `changed` ở M6-A1 giờ có nghĩa là
+**văn bản đã đổi**. Giá hoặc tồn kho đổi mà văn bản giữ nguyên thì là `confirmed`.
+
+**Mức phạt cố định bằng φ**, không còn phụ thuộc thời gian. Hai lý do:
+- Khoảng cách thời gian đo từ `_src_ts`, mà cột này nhảy khi bất kỳ cột nào đổi (STATUS finding 29). Giữ nó là giữ lại lỗi cũ.
+- Văn bản đổi 10 giây trước hay 10 ngày trước thì vector đều mô tả một văn bản không còn tồn tại.
+
+Hàm `g` vẫn dùng cho trường hợp không có bằng chứng (`unchecked`) và cho độ tin cậy mức kênh. Việc loại hàng hết hiệu lực
+(`refuted`) không đổi.
+
+**Cái giá đã biết trước:** φ không phân biệt sửa một lỗi chính tả với viết lại toàn bộ.
+
+**Khi triển khai:** index cũ chưa có cột `content_hash`; phải chạy `embed refresh` một lần cho mỗi domain.
+
+### E2. Phép đo
+
+Hai kịch bản mới, trên **cùng** các sản phẩm: mỗi truy vấn chọn ngẫu nhiên một trong ba kết quả ANN đầu, ba lượt.
+
+| Mã | Kịch bản | Vector cũ còn dùng được không |
+|---|---|---|
+| S6 | Thêm một câu vô hại vào cuối mô tả | gần như còn nguyên giá trị |
+| S7 | Tên, mô tả, nhóm hàng bị thay bằng của một sản phẩm thuộc nhóm khác | sai hoàn toàn |
+
+- **Oracle** lấy từ tập ứng viên ghi lại *sau khi* refresh index, tức là thứ hạng khi vector đã đúng.
+- **Sai nội dung@10**: tỉ lệ vị trí trong top 10 thuộc về sản phẩm đã bị thay nội dung và không còn thuộc nhóm của truy vấn.
+- S0–S5 **không chạy lại**. Văn bản không đổi trong các kịch bản đó, nên công thức mới được chấm trên đúng tập ứng viên đã ghi
+  ngày 22/12. Kết quả phần này đã biết trước từ bảng so sánh ở mục C, nên không tính là giả thuyết.
+- Bản 22/12 được giữ lại dưới tên `v2`. Ngoài ra có một cột **mô phỏng** `re-embed`: giả sử lúc truy vấn ta embed lại những kết
+  quả có văn bản đổi, rồi xếp hạng lại. Cột này để biết có đáng làm hay không; nó chưa được hiện thực.
+
+| | Giả thuyết | Bị bác bỏ nếu |
+|---|---|---|
+| H6 | S7: sai nội dung@10 thấp hơn RRF, post-filter và `v2`; nDCG cao hơn RRF | một trong hai vế không đúng |
+| H7 | S6: phạt làm nDCG **thấp hơn** RRF *(bất lợi)* | nDCG không giảm |
+| H8 | `re-embed` có nDCG không thấp hơn cả "phạt φ" lẫn RRF ở S6 và S7 | thấp hơn ở một chỗ |
+
+**Cách kết luận.** Gọi `L` là phần nDCG mất ở S6 và `G` là phần được ở S7. Phạt φ chỉ có lợi khi tỉ lệ viết lại trong số các lần
+đổi văn bản lớn hơn `L / (L + G)`. Báo cáo sẽ nêu con số này thay vì nói chung chung là "tốt hơn".
+
+### E3. Kết quả
+
+Đo ngày 2026-12-23, 40 truy vấn × 3 lượt ([báo cáo](../../experiments/results/e4_evidence_report.md)).
+
+**Đổi giá và tồn kho không còn bị phạt.** nDCG ở S3 từ 0,992 lên 1,000, ở S5 từ 0,977 lên 1,000. Stale-hit ở S2 vẫn là 0.
+
+**Khi văn bản đổi thật:**
+
+| Policy | S6 · sửa nhẹ, nDCG | S7 · thay nội dung, nDCG | S7 · sai nội dung@10 |
+|---|---:|---:|---:|
+| RRF, post-filter | 0,983 | 0,891 | 0,099 |
+| `v2` (22/12) | 0,977 | 0,896 | 0,067 |
+| **Bản này, phạt φ** | **0,961** | **0,910** | **0,019** |
+| `re-embed` *(mô phỏng)* | 0,995 | 0,903 | 0,021 |
+
+- **H6 đúng.** Kết quả sai nội dung giảm từ 9,9% xuống 1,9%. Post-filter không giúp được gì ở đây, vì sản phẩm vẫn còn hàng.
+- **H7 đúng, bất lợi.** Sửa nhẹ mô tả làm mất 0,023 nDCG [0,012; 0,033].
+- **H8 bị bác bỏ.** `re-embed` hơn RRF ở cả hai kịch bản và hơn phạt φ ở S6 (+0,035), nhưng **thua** phạt φ 0,007 [0,001; 0,015] ở S7
+  theo oracle. Theo nhãn thì ngược lại (0,408 so với 0,385).
+- **Điểm hoà vốn:** phạt φ chỉ có lợi về nDCG nếu hơn 54% số lần đổi văn bản là thay hẳn nội dung. Khoảng tin cậy rộng, 35% tới
+  68%. Trong vận hành thật, sửa nhẹ có lẽ phổ biến hơn, nên **φ chưa phải mức phạt tốt**.
+
+**Đính chính về tốc độ.** Lần này trung vị là 92 ms, post-filter 90 ms, RRF 57 ms. So mã băm làm phần đọc Gold chậm thêm khoảng 10 ms.
+Con số "nhanh hơn post-filter" ở mục C không còn đúng. Lợi thế còn lại là **không gửi câu lệnh nào tới nguồn**, không phải tốc độ.
+
+### E4. Kết luận và bước tiếp theo
+
+Quy tắc *khi nào* phạt đã đúng: chỉ khi nội dung đổi. Quy tắc phạt *bao nhiêu* thì chưa: φ coi mọi lần sửa là viết lại.
+
+**Ứng viên cho bản kế tiếp: embed lại lúc truy vấn** (*read repair*). Với các kết quả có văn bản đổi, lấy văn bản mới từ Gold, tính
+vector mới và xếp lại. Trung bình chỉ 2,5 tới 4,5 kết quả mỗi truy vấn cần làm, và nó thay mức phạt phỏng đoán bằng độ giống thật.
+Cần làm rõ trước khi chọn: vì sao nó thua φ ở S7, chi phí thật khi nhiều văn bản cùng đổi, và chốt chặn PII phải chạy cả ở bước này.
+
+---
+
+## F. Backlog của công thức (ghi 2026-12-23, làm sau báo cáo GR2 và OPA)
+
+Công thức hiện tại đủ để trình bày và được **giữ nguyên** trong lúc viết báo cáo, để mọi con số trong báo cáo khớp với code. Khi quay
+lại, làm theo thứ tự này. Mỗi mục viết giả thuyết trước khi đo.
+
+| # | Việc | Vì sao | Xong khi |
+|---|---|---|---|
+| FB1 | Tìm hiểu vì sao `re-embed` thua φ ở S7 (−0,007) | Chưa rõ là do công thức hay do cách mô phỏng: mô phỏng chỉ xếp lại 50 kết quả cũ và đẩy kết quả hết liên quan xuống cuối, không loại | Giải thích được bằng từng truy vấn |
+| FB2 | Embed lại lúc truy vấn, thay cho mức phạt φ | Sửa nhẹ mô tả đang mất 0,023 nDCG | S6 không thấp hơn RRF, S7 không thấp hơn φ; đo được độ trễ khi 1, 10, 50 văn bản cùng đổi; guard PII chạy cả ở bước này |
+| FB3 | N4, hỏi nguồn sống khi Gold trễ quá τ | Khi Gold chưa biết, stale-hit vẫn 0,113 | Xem mục D |
+| FB4 | Đổi điểm kênh SQL từ tồn kho sang doanh số hoặc sở thích | nDCG theo nhãn: chỉ index 0,72–0,84, trộn 1:1 còn 0,41–0,44 | Có oracle mới tương ứng; đo lại S0–S7 |
+| FB5 | Chọn α, β trên nhãn, tách tập chỉnh và tập kiểm tra | Chỉ có nghĩa **sau FB4** | Báo cáo số trên tập kiểm tra |
+| FB6 | Thực thể vừa đủ điều kiện mà index chưa có (S4) | Fusion không sửa được: mọi policy cùng 0,936 | Quyết định: thêm vào index từng phần, hoặc ghi là giới hạn |
+| FB7 | Giảm chi phí đọc bằng chứng | Bản có mã băm: 92 ms, ngang post-filter | Thử lưu sẵn mã băm trong Gold; đo dưới tải đồng thời |

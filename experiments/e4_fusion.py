@@ -2,14 +2,15 @@
 
     python mosaic.py e4                      full protocol, then the report
     python mosaic.py e4 --trials 1 --quick   one trial, no real-time wait, no load generator
-    python mosaic.py e4 --analyze            recompute the report from the last run's pools
+    python mosaic.py e4 --only text          only the text scenarios S6 and S7, and the costs
+    python mosaic.py e4 --analyze            recompute the report from the recorded pools
 
 The host drives the source and the refreshes. The jobs container only records candidate
 pools: both ranked lists, what Gold knows about each index hit, the registry's proofs and
 the live truth. Every policy is then scored offline on the same pools (e4_analyze.py), so a
 difference between two policies can only come from the formula.
 
-Needs a stack with no other writer. Every change to stock and price is reversed, also on
+Needs a stack with no other writer. Every change to stock, price and text is reversed, also on
 failure; the S5 load-generator phase is not (it is ordinary traffic).
 """
 import argparse
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = "ecommerce"
 QUERIES = json.loads(Path(__file__).with_name("e4_queries.json").read_text(encoding="utf-8"))["queries"]
 MARK = "@@E4 "
+EDIT = " Ships in recyclable packaging."          # S6: true of anything, says nothing about the entity
 COST_POLICIES = ("rrf", "post_filter", "freshness_weighted")
 
 
@@ -82,7 +84,29 @@ class Source:
     def __init__(self):
         from tools.dbsession import PostgresSession
         self.pg = PostgresSession()
-        self.stock, self.price = {}, {}
+        self.stock, self.price, self.text = {}, {}, {}
+
+    def set_text(self, values):
+        """values: {id: (name, description, category_id)}. Small batches keep the command line short."""
+        new = [int(i) for i in values if int(i) not in self.text]
+        if new:
+            for i, *row, ts in self.pg.query_rows("SELECT id, name, description, category_id, updated_at FROM products "
+                                                  f"WHERE id IN ({','.join(map(str, new))})"):
+                self.text[int(i)] = (*row, f"'{ts}'::timestamptz")
+        self._write_text({i: (*row, "now()") for i, row in values.items()})
+
+    def _write_text(self, values):
+        def quote(s):
+            return "'" + s.replace("'", "''") + "'"
+        items = list(values.items())
+        for start in range(0, len(items), 20):
+            rows = ",".join(f"({int(i)}, {quote(name)}, {quote(text)}, {int(cat)}, {ts})"
+                            for i, (name, text, cat, ts) in items[start:start + 20])
+            done = self.pg.query_rows(
+                f"UPDATE products t SET name=v.name, description=v.text, category_id=v.cat, updated_at=v.ts "
+                f"FROM (VALUES {rows}) AS v(id, name, text, cat, ts) WHERE t.id=v.id RETURNING t.id")
+            if len(done) != len(items[start:start + 20]):
+                raise RuntimeError(f"products: changed {len(done)} rows of a batch of {len(items[start:start + 20])}")
 
     def _write(self, table, key, column, values):
         """values: {id: (new value, updated_at expression)}."""
@@ -120,7 +144,8 @@ class Source:
         """Put every touched row back, original timestamp included."""
         self._write("inventory", "product_id", "stock_qty", self.stock)
         self._write("products", "id", "price", self.price)
-        self.stock, self.price = {}, {}
+        self._write_text(self.text)
+        self.stock, self.price, self.text = {}, {}, {}
 
 
 def _cli(*args):
@@ -154,7 +179,9 @@ def refresh_gold(changed=True):
         wrong = scalar("SELECT count(*) FROM iceberg.gold.product_catalog g "
                        "JOIN postgresql.public.inventory i ON g.product_id=i.product_id "
                        "JOIN postgresql.public.products p ON p.id=g.product_id "
-                       "WHERE g.stock_qty IS DISTINCT FROM i.stock_qty OR g.price IS DISTINCT FROM p.price")
+                       "WHERE g.stock_qty IS DISTINCT FROM i.stock_qty OR g.price IS DISTINCT FROM p.price "
+                       "OR g.name IS DISTINCT FROM p.name OR g.description IS DISTINCT FROM p.description "
+                       "OR g.category_id IS DISTINCT FROM p.category_id")
         if not wrong:
             return
         time.sleep(10)
@@ -168,7 +195,7 @@ def _last_pools(run, trial, scenario):
     return [r for r in rows if (r["run"], r["trial"], r["scenario"]) == (run, trial, scenario)]
 
 
-def protocol(run, trials, seed, quick, log):
+def protocol(run, trials, seed, quick, only, log):
     src, t0 = Source(), time.monotonic()
 
     def pool(trial, scenario):
@@ -195,8 +222,77 @@ def protocol(run, trials, seed, quick, log):
                 f"AND created >= from_iso8601_timestamp('{since}')")
         note(event="source_reads", queries=len(QUERIES), scans=scans, statements=statements)
 
+    def relational(trial, rng, hits):
+        """S1-S4: stock and price move, the text does not."""
+        sold = sorted({rng.choice(h[:3]) for h in hits})
+        note(event="S1", trial=trial, sold_out=sold)
+        src.set_stock({key: 0 for key in sold})
+        pool(trial, "S1")                       # the source knows, Gold does not
+        refresh_gold()
+        pool(trial, "S2")                       # Gold knows, the index does not
+        if trial == 0 and not quick:
+            resume = time.monotonic() + 330     # past one Gold SLA (300 s) for real
+            measure_cost()
+            time.sleep(max(0, resume - time.monotonic()))
+            pool(trial, "S2-waited")
+
+        src.restore()
+        refresh_gold()
+        _cli("embed", "refresh")
+        repriced = {key: rng.uniform(0.8, 1.2) for h in hits for key in rng.sample(h[:10], 3)}
+        note(event="S3", trial=trial, repriced=repriced)
+        src.scale_price(repriced)
+        refresh_gold()
+        pool(trial, "S3")
+
+        src.restore()
+        gone = sorted({rng.choice(h[:3]) for h in hits})
+        note(event="S4", trial=trial, restocked=gone)
+        src.set_stock({key: 0 for key in gone})
+        refresh_gold()
+        _cli("embed", "refresh")                # an index built while they were sold out
+        src.restore()
+        refresh_gold()
+        pool(trial, "S4")
+        _cli("embed", "refresh")
+
+    def textual(trial, rng, hits):
+        """S6 and S7: the same entities get a harmless edit, then the content of something else.
+
+        Each is recorded against the old vectors and again after a refresh; the second pool is the
+        reference order. The index is current when either change is made.
+        """
+        chosen = sorted({rng.choice(h[:3]) for h in hits})
+        rows = {int(i): (name, text, int(cat)) for i, name, text, cat in
+                src.pg.query_rows("SELECT id, name, description, category_id FROM products")}
+        note(event="S6", trial=trial, edited=chosen)
+        src.set_text({i: (rows[i][0], rows[i][1] + EDIT, rows[i][2]) for i in chosen})
+        refresh_gold()
+        pool(trial, "S6")
+        _cli("embed", "refresh")
+        pool(trial, "S6-refreshed")
+
+        # Exchange name, description and category with an entity of another category, so the
+        # catalogue as a whole keeps the same content.
+        free = sorted(set(rows) - set(chosen))
+        rng.shuffle(free)
+        swapped = {}
+        for i in chosen:
+            j = next(j for j in free if j not in swapped and rows[j][2] != rows[i][2])
+            swapped[i], swapped[j] = rows[j], rows[i]
+        names = dict(src.pg.query_rows("SELECT id, name FROM categories"))
+        note(event="S7", trial=trial, rewritten=chosen, leaves={i: names[str(row[2])] for i, row in swapped.items()})
+        src.set_text(swapped)
+        refresh_gold()
+        pool(trial, "S7")
+        _cli("embed", "refresh")
+        pool(trial, "S7-refreshed")
+        src.restore()
+        refresh_gold()
+        _cli("embed", "refresh")
+
     leaves = src.pg.query_rows("SELECT p.id, c.name FROM products p JOIN categories c ON c.id=p.category_id")
-    note(event="start", trials=trials, seed=seed, quick=quick, leaves={int(i): name for i, name in leaves})
+    note(event="start", trials=trials, seed=seed, quick=quick, only=only, leaves={int(i): name for i, name in leaves})
     try:
         refresh_gold(changed=False)
         _cli("embed", "refresh")
@@ -204,49 +300,20 @@ def protocol(run, trials, seed, quick, log):
             rng = random.Random(f"{seed}-{trial}")
             pool(trial, "S0")
             hits = [[key for key, _ in row["ann"]] for row in _last_pools(run, trial, "S0")]
-
-            sold = sorted({rng.choice(h[:3]) for h in hits})
-            note(event="S1", trial=trial, sold_out=sold)
-            src.set_stock({key: 0 for key in sold})
-            pool(trial, "S1")                       # the source knows, Gold does not
-            refresh_gold()
-            pool(trial, "S2")                       # Gold knows, the index does not
-            if trial == 0 and not quick:
-                resume = time.monotonic() + 330     # past one Gold SLA (300 s) for real
-                measure_cost()
-                time.sleep(max(0, resume - time.monotonic()))
-                pool(trial, "S2-waited")
-
-            src.restore()
-            refresh_gold()
-            _cli("embed", "refresh")
-            repriced = {key: rng.uniform(0.8, 1.2) for h in hits for key in rng.sample(h[:10], 3)}
-            note(event="S3", trial=trial, repriced=repriced)
-            src.scale_price(repriced)
-            refresh_gold()
-            pool(trial, "S3")
-
-            src.restore()
-            gone = sorted({rng.choice(h[:3]) for h in hits})
-            note(event="S4", trial=trial, restocked=gone)
-            src.set_stock({key: 0 for key in gone})
-            refresh_gold()
-            _cli("embed", "refresh")                # an index built while they were sold out
-            src.restore()
-            refresh_gold()
-            pool(trial, "S4")
-            _cli("embed", "refresh")
+            if only != "text":
+                relational(trial, rng, hits)
+            textual(trial, random.Random(f"{seed}-{trial}-text"), hits)
     finally:
-        if src.stock or src.price:
+        if src.stock or src.price or src.text:
             print("  restoring the source", flush=True)
             src.restore()
-    if not quick:
+    if not quick and only != "text":
         subprocess.run([sys.executable, "-m", "tools.loadgen.run", "start", "--rate", "25", "--duration", "60"],
                        cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
         pool(0, "S5-before")
         refresh_gold()
         pool(0, "S5-after")
-    if quick:
+    if quick or only == "text":
         measure_cost()
     _cli("cycle", "--steps", "dbt,collect,embed")
     note(event="finished", seconds=round(time.monotonic() - t0))
@@ -264,12 +331,13 @@ def main():
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--seed", default="20261222")
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--only", choices=["all", "text"], default="all")
     parser.add_argument("--analyze", action="store_true")
     args = parser.parse_args()
     from experiments import e4_analyze
     if not args.analyze:
         with (ROOT / "experiments/results/e4_runs.jsonl").open("a", encoding="utf-8") as log:
-            protocol(uuid.uuid4().hex[:10], args.trials, args.seed, args.quick, log)
+            protocol(uuid.uuid4().hex[:10], args.trials, args.seed, args.quick, args.only, log)
     return e4_analyze.main()
 
 
