@@ -1,0 +1,17 @@
+{
+  "titles": {
+    "S0": "nothing changed",
+    "S1": "sold out, Gold not rebuilt yet",
+    "S2": "sold out, Gold rebuilt",
+    "S3": "repriced, still in stock",
+    "S4": "back in stock, index built before",
+    "S5-before": "60 s of traffic, Gold not rebuilt",
+    "S5-after": "60 s of traffic, Gold rebuilt",
+    "S6": "harmless edit of the text",
+    "S7": "text replaced by another entity's"
+  },
+  "label_metric": "right leaf category and in stock at the source.",
+  "s7_text": "The same entities in both: one of each query's top three index hits. S6 appends a sentence that says nothing about the entity. S7 gives it the name, description and category of an entity from another category. The reference order comes from the pool recorded after the index was refreshed. **Wrong content@10** is the share of slots held by an entity whose new content belongs to another category than the query. `re-embed` is an emulation, not a feature: the same hits, ordered as if changed texts were embedded at query time.",
+  "live_relation": "the live stock table",
+  "limits": "One machine, the `small` corpus (1,000 entities), synthetic text and one relational score (stock level). S6 and S7 are the two extremes of a text change; real edits lie between them. The vector store shares a PostgreSQL server with the source, so the timings understate what isolating the source would save."
+}

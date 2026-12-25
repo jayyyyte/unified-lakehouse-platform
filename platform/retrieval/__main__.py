@@ -51,7 +51,7 @@ def fetch(spec, text, policy="freshness_weighted", *, oracle=False):
         raise ValueError(f"invalid policy: {policy}")
     ch, depth = spec.channels, spec.fusion["depth"]
     ix = spec.index(ch["ann"]["index"])
-    timings, exact, live, facts = {}, [], None, None
+    timings, exact, live, facts, values = {}, [], None, None, None
     with _timed(timings, "encode"):
         vec = to_pgvector(encoder(ix.model, ix.dimensions).encode([text])[0])
     with _timed(timings, "ann"), db.pg(ix.target.database) as conn, conn.cursor() as cur:
@@ -89,6 +89,7 @@ def fetch(spec, text, policy="freshness_weighted", *, oracle=False):
         facts = {r[0]: (bool(r[2]), db.parse_ts(r[3]),
                         r[4] != embedded[r[0]] if r[4] is not None and r[0] in embedded else None)
                  for r in rows}
+        values = {r[0]: float(r[1]) if r[1] is not None else None for r in rows}
     ranked = [(r[0], None) for r in sorted((r for r in rows if r[2]), key=_rank_key)[:depth]]
     ids = {"sql": ch["sql"]["dataset"], "ann": ix.target.id}
     with _timed(timings, "registry"), db.pg(db.PLATFORM_DB) as conn:
@@ -107,7 +108,7 @@ def fetch(spec, text, policy="freshness_weighted", *, oracle=False):
             _, live_rows = db.trino(f"SELECT id, value_, ok FROM ({ch['live']['query']}) "
                                     f"AS live(id, value_, ok){pool}")
         live = [r[0] for r in sorted((r for r in live_rows if r[2]), key=_rank_key)]
-    return dict(sql=ranked, ann=ann, facts=facts, ages=ages, slas=slas, proofs=proofs,
+    return dict(sql=ranked, ann=ann, facts=facts, values=values, ages=ages, slas=slas, proofs=proofs,
                 now=now, live=live, exact=exact, timings=timings)
 
 
