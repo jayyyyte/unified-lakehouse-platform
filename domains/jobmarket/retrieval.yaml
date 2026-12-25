@@ -1,14 +1,20 @@
 version: 1
 domain: jobmarket
 entity: {name: posting, key: posting_id}
+# A posting stops being valid when it is closed (a CDC event) or when its deadline passes (no
+# event at all), so every query compares the deadline with the clock itself.
 channels:
   sql:
     dataset: iceberg.gold.open_roles
-    query: SELECT posting_id, priority, is_open, _src_ts FROM iceberg.gold.open_roles
+    query: >-
+      SELECT posting_id, priority, is_open AND deadline > current_timestamp, _src_ts
+      FROM iceberg.gold.open_roles
   ann: {index: role_text}
   live:
-    query: SELECT id, priority, is_open FROM postgresql.jobmarket.job_postings
-fusion: {depth: 4, rrf_k: 60, decay: exponential}
+    query: >-
+      SELECT id, priority, is_open AND deadline > current_timestamp
+      FROM postgresql.jobmarket.job_postings
+fusion: {depth: 50, rrf_k: 60, decay: exponential}
 datasets:
   - {id: iceberg.silver.companies, kind: silver, row_timestamp_column: _src_ts, freshness_sla_seconds: 300}
   - {id: iceberg.silver.job_postings, kind: silver, row_timestamp_column: _src_ts, freshness_sla_seconds: 300}
@@ -24,7 +30,7 @@ embeddings:
       dataset: iceberg.gold.open_roles
       key: posting_id
       text: [title, description, company_name]
-      eligible: is_open
+      eligible: "is_open AND deadline > current_timestamp"
       snapshot: [is_open, priority]
     target: {dataset: postgres.ecommerce_md.jobmarket.role_embeddings}
     freshness_sla_seconds: 1800

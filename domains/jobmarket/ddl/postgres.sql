@@ -1,4 +1,4 @@
--- Isolated schema in the same source database. Synthetic demonstration rows only.
+-- Isolated schema in the same source database. Rows come from seed/load.py; synthetic only.
 BEGIN;
 CREATE SCHEMA IF NOT EXISTS jobmarket;
 SET LOCAL search_path TO jobmarket;
@@ -12,15 +12,14 @@ CREATE TABLE IF NOT EXISTS applications (
 CREATE TABLE IF NOT EXISTS job_status_events (
   id bigint PRIMARY KEY, posting_id bigint REFERENCES job_postings, status text NOT NULL);
 CREATE TABLE IF NOT EXISTS job_heartbeat (ts timestamptz NOT NULL);
-INSERT INTO companies VALUES (1, 'Demo Data Lab') ON CONFLICT DO NOTHING;
-INSERT INTO candidates VALUES (1, 'demo@example.invalid') ON CONFLICT DO NOTHING;
-INSERT INTO job_postings VALUES
-  (1,1,'Data engineer','Python Spark Kafka pipelines',true,100),
-  (2,1,'Analytics engineer','SQL dashboards',true,90),
-  (3,1,'Platform engineer','Container systems',true,80),
-  (4,1,'Researcher','Statistics and causal inference',true,70)
-ON CONFLICT DO NOTHING;
-INSERT INTO applications VALUES (1,1,1) ON CONFLICT DO NOTHING;
-INSERT INTO job_status_events VALUES (1,1,'open') ON CONFLICT DO NOTHING;
+-- Added 2026-12-25 (ADR 0012). ALTER, so that a volume created before then is upgraded in place.
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS industry text;
+ALTER TABLE job_postings
+  ADD COLUMN IF NOT EXISTS role_family text,        -- label for experiments, never embedded
+  ADD COLUMN IF NOT EXISTS seniority text,
+  ADD COLUMN IF NOT EXISTS location text,
+  ADD COLUMN IF NOT EXISTS salary_min integer,
+  ADD COLUMN IF NOT EXISTS salary_max integer,
+  ADD COLUMN IF NOT EXISTS deadline timestamptz;    -- passing it changes no row, so CDC emits nothing
 ALTER TABLE job_postings REPLICA IDENTITY FULL;
 COMMIT;

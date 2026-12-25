@@ -19,4 +19,5 @@ experiments/results/*.png
 CLAUDE.md
 experiments/results/*.jsonl
 .seed/full/
+.seed/jobmarket/
 domains/jobmarket/connectors/postgres-cdc.json
