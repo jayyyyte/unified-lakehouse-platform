@@ -20,10 +20,10 @@ import argparse
 import datetime as dt
 import json
 import random
+import secrets
 import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
 
 from collections.abc import Callable
@@ -358,7 +358,7 @@ def main():
     from experiments import e4_analyze
     if not args.analyze:
         with (ROOT / "experiments/results/e4_runs.jsonl").open("a", encoding="utf-8") as log:
-            protocol(args.domain, uuid.uuid4().hex[:10], args.trials, args.seed, args.quick, args.only, log)
+            protocol(args.domain, secrets.token_hex(5), args.trials, args.seed, args.quick, args.only, log)
     return e4_analyze.main(args.domain)
 
 
