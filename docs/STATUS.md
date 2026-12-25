@@ -1,5 +1,9 @@
 # Implementation status (Trạng thái implement)
 
+**Cập nhật 2026-12-25.** Chốt phạm vi theo bài toán trong đặc tả v1.2, mục 2.9, và vẽ lại [sơ đồ kiến trúc](diagrams/system-architecture.md).
+Bốn yêu cầu mới, **chưa có code**: FR-LH-13, FR-FUS-10, FR-OPS-07, FR-EXP-07. Finding 30 ảnh hưởng tới kết luận của E4, cần xử lý
+trước khi viết phần kết quả.
+
 **Cập nhật 2026-12-23.** ADR 0011 được tạm duyệt. Fusion giờ chỉ phạt khi văn bản được embed đã đổi (`content_hash`): đổi giá hay tồn
 kho không còn làm giảm nDCG; kết quả sai nội dung giảm từ 9,9% xuống 1,9%. Mức phạt vẫn quá nặng với sửa nhẹ
 ([ADR 0011, mục E](adr/0011-evidence-based-fusion.md)).
@@ -286,8 +290,15 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 29. **Dấu "đã đổi" của Gold quá thô cho fusion** (E4, 2026-12-22). `_src_ts` của `product_catalog` nhảy khi bất kỳ cột nào đổi. Chỉ 60
     giây tải đã làm 37% kết quả của index mang trạng thái `changed`, dù văn bản được embed không đổi. **Đã sửa 2026-12-23** bằng
     `content_hash`.
+30. **RRF có tập ứng viên hẹp cũng loại được hàng hết** (số thăm dò, 2026-12-25, tính offline trên tập ứng viên E4, chưa vào ledger).
+    Nếu kênh SQL chỉ xếp trong 50 kết quả của index và Gold đã biết hàng hết, RRF có stale-hit@10 = 0 ở S2, bằng
+    `freshness_weighted`. Lý do: với k = 60 và depth dưới 62, thực thể có ở cả hai kênh luôn đứng trên thực thể chỉ có ở một kênh.
+    `freshness_weighted` vẫn hơn khi văn bản đổi (S7: sai nội dung 0 so với 0,114). E4 cần thêm đường cơ sở này.
 
 ## Open questions (câu hỏi còn mở)
+
+> **Backlog của công thức fusion** (7 việc, có thứ tự và tiêu chí xong): [ADR 0011, mục F](adr/0011-evidence-based-fusion.md).
+> Hoãn từ 2026-12-23 tới khi có bản nháp báo cáo GR2 và OPA tối thiểu. Công thức được giữ nguyên trong lúc viết báo cáo.
 
 - **Phạt bao nhiêu khi văn bản đổi?** Mức φ hiện tại coi sửa lỗi chính tả như viết lại toàn bộ. Ứng viên: embed lại lúc truy vấn
   ([ADR 0011, mục E4](adr/0011-evidence-based-fusion.md)). Chưa làm.
@@ -340,13 +351,18 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 
 ## Immediate next steps (việc tiếp theo)
 
-1. Chốt cách phạt khi văn bản đổi và điểm của kênh SQL (mục Open questions).
-2. Viết báo cáo GR2, gồm khảo sát tài liệu về tính mới (GR1 §5.3.4).
-3. OPA với 5 role của GR1 Table 4.6 và masking lúc truy vấn, kèm `opa test`.
-4. So sánh truy vấn trước và sau `ANALYZE` (GR1 §4.5). Đo MERGE trên layout tháng. Không thay layout của bảng đang dùng
+Thứ tự chốt ngày 2026-12-25. Công thức fusion giữ nguyên; chỉ tập ứng viên thay đổi. Báo cáo GR2 (gồm khảo sát tài liệu về tính
+mới, GR1 §5.3.4) viết song song.
+
+1. Thêm RRF có tập ứng viên hẹp làm đường cơ sở cho E4 (finding 30). Tính lại được từ tập ứng viên đã ghi, không cần bật stack.
+2. FR-FUS-10 và E5: thu hẹp kênh SQL bằng top-N, so với k-means. Viết giả thuyết trước khi đo.
+3. FR-OPS-07: `cycle` kiểm tra thứ tự và cô lập lỗi.
+4. OPA với 5 role của GR1 Table 4.6 và masking lúc truy vấn, kèm `opa test`.
+5. FR-LH-13: luật chất lượng và bảng cách ly.
+6. So sánh truy vấn trước và sau `ANALYZE` (GR1 §4.5). Đo MERGE trên layout tháng. Không thay layout của bảng đang dùng
    nếu chưa có kế hoạch chuyển đổi.
-5. N4, sau khi xong mục 2 và 3 ([ADR 0011, mục D](adr/0011-evidence-based-fusion.md)).
-6. Theo dõi metadata và thời gian time-travel trước khi quyết định expire lịch sử thực.
+7. N4, sau khi xong báo cáo và OPA ([ADR 0011, mục D](adr/0011-evidence-based-fusion.md)).
+8. Theo dõi metadata và thời gian time-travel trước khi quyết định expire lịch sử thực.
 
 ### Caveats to carry forward (lưu ý mang theo)
 

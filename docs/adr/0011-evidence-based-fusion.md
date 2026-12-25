@@ -356,3 +356,20 @@ Quy tắc *khi nào* phạt đã đúng: chỉ khi nội dung đổi. Quy tắc 
 **Ứng viên cho bản kế tiếp: embed lại lúc truy vấn** (*read repair*). Với các kết quả có văn bản đổi, lấy văn bản mới từ Gold, tính
 vector mới và xếp lại. Trung bình chỉ 2,5 tới 4,5 kết quả mỗi truy vấn cần làm, và nó thay mức phạt phỏng đoán bằng độ giống thật.
 Cần làm rõ trước khi chọn: vì sao nó thua φ ở S7, chi phí thật khi nhiều văn bản cùng đổi, và chốt chặn PII phải chạy cả ở bước này.
+
+---
+
+## F. Backlog của công thức (ghi 2026-12-23, làm sau báo cáo GR2 và OPA)
+
+Công thức hiện tại đủ để trình bày và được **giữ nguyên** trong lúc viết báo cáo, để mọi con số trong báo cáo khớp với code. Khi quay
+lại, làm theo thứ tự này. Mỗi mục viết giả thuyết trước khi đo.
+
+| # | Việc | Vì sao | Xong khi |
+|---|---|---|---|
+| FB1 | Tìm hiểu vì sao `re-embed` thua φ ở S7 (−0,007) | Chưa rõ là do công thức hay do cách mô phỏng: mô phỏng chỉ xếp lại 50 kết quả cũ và đẩy kết quả hết liên quan xuống cuối, không loại | Giải thích được bằng từng truy vấn |
+| FB2 | Embed lại lúc truy vấn, thay cho mức phạt φ | Sửa nhẹ mô tả đang mất 0,023 nDCG | S6 không thấp hơn RRF, S7 không thấp hơn φ; đo được độ trễ khi 1, 10, 50 văn bản cùng đổi; guard PII chạy cả ở bước này |
+| FB3 | N4, hỏi nguồn sống khi Gold trễ quá τ | Khi Gold chưa biết, stale-hit vẫn 0,113 | Xem mục D |
+| FB4 | Đổi điểm kênh SQL từ tồn kho sang doanh số hoặc sở thích | nDCG theo nhãn: chỉ index 0,72–0,84, trộn 1:1 còn 0,41–0,44 | Có oracle mới tương ứng; đo lại S0–S7 |
+| FB5 | Chọn α, β trên nhãn, tách tập chỉnh và tập kiểm tra | Chỉ có nghĩa **sau FB4** | Báo cáo số trên tập kiểm tra |
+| FB6 | Thực thể vừa đủ điều kiện mà index chưa có (S4) | Fusion không sửa được: mọi policy cùng 0,936 | Quyết định: thêm vào index từng phần, hoặc ghi là giới hạn |
+| FB7 | Giảm chi phí đọc bằng chứng | Bản có mã băm: 92 ms, ngang post-filter | Thử lưu sẵn mã băm trong Gold; đo dưới tải đồng thời |
