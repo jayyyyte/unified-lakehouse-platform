@@ -88,6 +88,11 @@ _SQL_KEYWORDS = re.compile(r"\border\s+by\b", re.IGNORECASE)
 
 
 # ------ helpers
+def domains_with(file: str) -> list[str]:
+    """Domains that provide an optional part, found by looking, so that adding one edits nothing here."""
+    return sorted(p.name for p in (ROOT / "domains").iterdir() if (p / file).is_file())
+
+
 @functools.lru_cache(maxsize=1)
 def docker_bin() -> str:
     """Absolute path to the docker executable.
@@ -673,8 +678,11 @@ def cmd_check_ports(args) -> int:
 # ------------- seed data
 def cmd_generate(args) -> int:
     """Generate the CSV corpus for a domain (no database needed)."""
-    cmd = [sys.executable, "-m", f"tools.seed.generate",
-           "--scale", args.scale, "--out", str(args.out)]
+    if args.domain == "ecommerce":
+        cmd = [sys.executable, "-m", "tools.seed.generate", "--scale", args.scale, "--out", str(args.out or ROOT / ".seed")]
+    else:                                   # one size; the domain owns its generator
+        cmd = [sys.executable, "-m", f"domains.{args.domain}.seed.generate",
+               "--out", str(args.out or ROOT / ".seed" / args.domain)]
     if args.now:
         cmd += ["--now", args.now]
     return run(cmd, cwd=str(ROOT))
@@ -934,7 +942,8 @@ def main() -> int:
 
     ge = sub.add_parser("generate", help="generate the CSV seed corpus")
     ge.add_argument("--scale", default="small", choices=["small", "medium", "full"])
-    ge.add_argument("--out", type=Path, default=ROOT / ".seed")
+    ge.add_argument("--domain", choices=["ecommerce", *domains_with("seed/generate.py")], default="ecommerce")
+    ge.add_argument("--out", type=Path, default=None, help="default: .seed, or .seed/<domain>")
     ge.add_argument("--now", default=None,
                     help="pin the clock anchor for a byte-reproducible corpus")
     ge.set_defaults(func=cmd_generate)
@@ -1023,18 +1032,20 @@ def main() -> int:
     rg.add_argument("--dry-run", action="store_true")
     rg.set_defaults(func=cmd_register)
     domain_test = sub.add_parser("test-domain", help="activate and verify the second domain")
-    domain_test.add_argument("--domain", choices=["jobmarket"], required=True)
+    domain_test.add_argument("--domain", choices=domains_with("demo.py"), required=True)
     domain_test.set_defaults(func=lambda a: _tool("domains." + a.domain + ".demo"))
     tags = sub.add_parser("tags", help="propagate source tags and test the embedding guard")
     tags.add_argument("--domain", default="ecommerce")
     tags.set_defaults(func=lambda a: jobs("mosaic_platform.governance.propagate", "--domain", a.domain))
     e4 = sub.add_parser("e4", help="fusion policies under controlled staleness (ADR 0011)")
+    e4.add_argument("--domain", default="ecommerce", help="any domain that has domains/<domain>/e4 (ADR 0012)")
     e4.add_argument("--trials", type=int, default=3)
     e4.add_argument("--quick", action="store_true", help="skip the real-time wait and the load phase")
-    e4.add_argument("--only", choices=["all", "text"], default="all", help="text: only the S6/S7 text changes")
+    e4.add_argument("--only", choices=["all", "text", "extra"], default="all",
+                    help="text: only the S6/S7 text changes; extra: only S8/S9 (ADR 0012)")
     e4.add_argument("--analyze", action="store_true", help="only recompute the report from recorded pools")
     e4.set_defaults(func=lambda a: _tool(
-        "experiments.e4_fusion", "--trials", str(a.trials), "--only", a.only, *(["--quick"] if a.quick else []),
+        "experiments.e4_fusion", "--domain", a.domain, "--trials", str(a.trials), "--only", a.only, *(["--quick"] if a.quick else []),
         *(["--analyze"] if a.analyze else [])))
     sub.add_parser("e2", help="compare two Iceberg layouts on a pinned snapshot").set_defaults(
         func=lambda _: _tool("experiments.e2_lakehouse"))

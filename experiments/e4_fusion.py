@@ -1,8 +1,10 @@
 """E4: which fusion policy returns fewer stale hits, and what does it cost? (ADR 0011, part B)
 
     python mosaic.py e4                      full protocol, then the report
+    python mosaic.py e4 --domain <domain>    the same on another domain (ADR 0012)
     python mosaic.py e4 --trials 1 --quick   one trial, no real-time wait, no load generator
     python mosaic.py e4 --only text          only the text scenarios S6 and S7, and the costs
+    python mosaic.py e4 --only extra         only S8 and S9, for a domain that supports them
     python mosaic.py e4 --analyze            recompute the report from the recorded pools
 
 The host drives the source and the refreshes. The jobs container only records candidate
@@ -10,55 +12,60 @@ pools: both ranked lists, what Gold knows about each index hit, the registry's p
 the live truth. Every policy is then scored offline on the same pools (e4_analyze.py), so a
 difference between two policies can only come from the formula.
 
-Needs a stack with no other writer. Every change to stock, price and text is reversed, also on
-failure; the S5 load-generator phase is not (it is ordinary traffic).
+What a change means at the source is the business of domains/<domain>/e4/adapter.py. Needs a
+stack with no other writer. Every change is reversed, also on failure, except the S5 traffic
+where the domain's adapter says so.
 """
 import argparse
 import datetime as dt
 import json
 import random
+import secrets
 import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from experiments.e4_adapter import domains, load_adapter, load_queries
+
 ROOT = Path(__file__).resolve().parents[1]
-DOMAIN = "ecommerce"
-QUERIES = json.loads(Path(__file__).with_name("e4_queries.json").read_text(encoding="utf-8"))["queries"]
 MARK = "@@E4 "
-EDIT = " Ships in recyclable packaging."          # S6: true of anything, says nothing about the entity
+EXPIRY_LEAD = 240                               # seconds in which S8 must rebuild Gold and the index
 COST_POLICIES = ("rrf", "post_filter", "freshness_weighted")
 
 
 # ------------------------------------------------------------- inside the jobs container
-def _spec():
+def _spec(domain):
     from mosaic_platform.freshness.register import DOMAINS_DIR
     from mosaic_platform.spec.retrieval_spec import load
-    return load(DOMAINS_DIR, DOMAIN)
+    return load(DOMAINS_DIR, domain)
 
 
 def record_pools(label):
     """Append one pool per query. Nothing is ranked here."""
     from mosaic_platform.retrieval.__main__ import fetch
-    spec = _spec()
+    spec = _spec(label["domain"])
     with open("/opt/mosaic/results/e4_pools.jsonl", "a", encoding="utf-8") as out:
-        for q in QUERIES:
+        queries = load_queries(label["domain"])
+        for q in queries:
             d = fetch(spec, q["text"], oracle=True)
             out.write(json.dumps(dict(
-                label, text=q["text"], leaf=q["leaf"], now=d["now"], proofs=d["proofs"], slas=d["slas"],
-                sql=[k for k, _ in d["sql"]], ann=d["ann"], exact=[k for k, _ in d["exact"]],
-                facts=d["facts"], live=d["live"]), default=str) + "\n")
-    print(f"{MARK}{len(QUERIES)}")
+                label, text=q["text"], leaf=q["leaf"], kind=q.get("kind"), now=d["now"], proofs=d["proofs"], slas=d["slas"],
+                sql=[k for k, _ in d["sql"]], ann=d["ann"], exact=[k for k, _ in d["exact"]], fusion=spec.fusion,
+                facts=d["facts"], values=d["values"], live=d["live"]), default=str) + "\n")
+    print(f"{MARK}{len(queries)}")
 
 
-def record_cost(repeats):
+def record_cost(domain, repeats):
     """Wall time per policy, interleaved in random order after a warm-up."""
     from mosaic_platform.retrieval.__main__ import fetch, rank
-    spec, rng, rows = _spec(), random.Random(11), []
+    spec, rng, rows, queries = _spec(domain), random.Random(11), [], load_queries(domain)
     for policy in COST_POLICIES:
         fetch(spec, "warm-up", policy)
-    plan = [(p, q["text"]) for p in COST_POLICIES for q in QUERIES for _ in range(repeats)]
+    plan = [(p, q["text"]) for p in COST_POLICIES for q in queries for _ in range(repeats)]
     rng.shuffle(plan)
     for policy, text in plan:
         start = time.perf_counter()
@@ -68,84 +75,21 @@ def record_cost(repeats):
     print(MARK + json.dumps(rows))
 
 
-def run_block(policy):
+def run_block(domain, policy):
     """One policy over every query, so that the host can count what it read at the source."""
     from mosaic_platform.retrieval.__main__ import fetch
-    spec = _spec()
-    for q in QUERIES:
+    spec, queries = _spec(domain), load_queries(domain)
+    for q in queries:
         fetch(spec, q["text"], policy)
-    print(f"{MARK}{len(QUERIES)}")
+    print(f"{MARK}{len(queries)}")
 
 
 # ------------------------------------------------------------------------------ on the host
-class Source:
-    """Reversible changes to the live source."""
-
-    def __init__(self):
-        from tools.dbsession import PostgresSession
-        self.pg = PostgresSession()
-        self.stock, self.price, self.text = {}, {}, {}
-
-    def set_text(self, values):
-        """values: {id: (name, description, category_id)}. Small batches keep the command line short."""
-        new = [int(i) for i in values if int(i) not in self.text]
-        if new:
-            for i, *row, ts in self.pg.query_rows("SELECT id, name, description, category_id, updated_at FROM products "
-                                                  f"WHERE id IN ({','.join(map(str, new))})"):
-                self.text[int(i)] = (*row, f"'{ts}'::timestamptz")
-        self._write_text({i: (*row, "now()") for i, row in values.items()})
-
-    def _write_text(self, values):
-        def quote(s):
-            return "'" + s.replace("'", "''") + "'"
-        items = list(values.items())
-        for start in range(0, len(items), 20):
-            rows = ",".join(f"({int(i)}, {quote(name)}, {quote(text)}, {int(cat)}, {ts})"
-                            for i, (name, text, cat, ts) in items[start:start + 20])
-            done = self.pg.query_rows(
-                f"UPDATE products t SET name=v.name, description=v.text, category_id=v.cat, updated_at=v.ts "
-                f"FROM (VALUES {rows}) AS v(id, name, text, cat, ts) WHERE t.id=v.id RETURNING t.id")
-            if len(done) != len(items[start:start + 20]):
-                raise RuntimeError(f"products: changed {len(done)} rows of a batch of {len(items[start:start + 20])}")
-
-    def _write(self, table, key, column, values):
-        """values: {id: (new value, updated_at expression)}."""
-        if not values:
-            return
-        rows = ",".join(f"({int(i)}, {float(v)}, {ts})" for i, (v, ts) in values.items())
-        done = self.pg.query_rows(
-            f"UPDATE {table} t SET {column}=v.val, updated_at=v.ts FROM (VALUES {rows}) AS v(id, val, ts) "
-            f"WHERE t.{key}=v.id RETURNING t.{key}")
-        if len(done) != len(values):
-            raise RuntimeError(f"{table}: changed {len(done)} of {len(values)} rows")
-
-    def scans(self):
-        """How often anything has read the live stock table."""
-        return int(self.pg.scalar("SELECT coalesce(seq_scan,0)+coalesce(idx_scan,0) FROM pg_stat_user_tables "
-                                  "WHERE relname='inventory' AND schemaname='public'"))
-
-    def _save(self, store, table, key, column, ids):
-        new = [int(i) for i in ids if int(i) not in store]
-        if new:
-            for i, value, ts in self.pg.query_rows(
-                    f"SELECT {key}, {column}, updated_at FROM {table} WHERE {key} IN ({','.join(map(str, new))})"):
-                store[int(i)] = (value, f"'{ts}'::timestamptz")
-
-    def set_stock(self, values):
-        self._save(self.stock, "inventory", "product_id", "stock_qty", values)
-        self._write("inventory", "product_id", "stock_qty", {i: (v, "now()") for i, v in values.items()})
-
-    def scale_price(self, factors):
-        self._save(self.price, "products", "id", "price", factors)
-        self._write("products", "id", "price",
-                    {i: (round(float(self.price[i][0]) * f, 2), "now()") for i, f in factors.items()})
-
-    def restore(self):
-        """Put every touched row back, original timestamp included."""
-        self._write("inventory", "product_id", "stock_qty", self.stock)
-        self._write("products", "id", "price", self.price)
-        self._write_text(self.text)
-        self.stock, self.price, self.text = {}, {}, {}
+def _scans(adapter):
+    """How often anything has read the live relation."""
+    schema, name = adapter.live_relation.split(".")
+    return int(adapter.pg.scalar("SELECT coalesce(seq_scan,0)+coalesce(idx_scan,0) FROM pg_stat_user_tables "
+                                 f"WHERE relname='{name}' AND schemaname='{schema}'"))
 
 
 def _cli(*args):
@@ -166,7 +110,7 @@ def _job(*args):
     return json.loads(found[-1])
 
 
-def refresh_gold(changed=True):
+def refresh_gold(adapter, changed=True):
     """Rebuild Gold and insist that it agrees with the source before anything is measured.
 
     A write can be split across Bronze micro-batches, so one build may see only part of it.
@@ -174,18 +118,90 @@ def refresh_gold(changed=True):
     from tools.trino import scalar
     if changed:
         time.sleep(12)              # one Bronze trigger
+    problem = None
     for attempt in range(4):
-        _cli("dbt", "--", "run", "-s", "+product_catalog")      # the comparison below replaces its tests
-        wrong = scalar("SELECT count(*) FROM iceberg.gold.product_catalog g "
-                       "JOIN postgresql.public.inventory i ON g.product_id=i.product_id "
-                       "JOIN postgresql.public.products p ON p.id=g.product_id "
-                       "WHERE g.stock_qty IS DISTINCT FROM i.stock_qty OR g.price IS DISTINCT FROM p.price "
-                       "OR g.name IS DISTINCT FROM p.name OR g.description IS DISTINCT FROM p.description "
-                       "OR g.category_id IS DISTINCT FROM p.category_id")
-        if not wrong:
-            return
+        try:
+            _cli("dbt", "--", "run", "-s", adapter.build)       # the comparison below replaces its tests
+        except RuntimeError as exc:                             # e.g. Trino and Nessie disagreeing for a moment
+            problem = str(exc)
+            print(f"  Gold build {attempt + 1} of 4 failed: {problem}", flush=True)
+        else:
+            wrong = scalar(adapter.mismatch_sql)
+            if not wrong:
+                return
+            problem = f"Gold still disagrees with the source on {wrong} rows"
         time.sleep(10)
-    raise RuntimeError(f"Gold still disagrees with the source on {wrong} rows")
+    raise RuntimeError(problem)
+
+
+def close_run(domain, note, seconds):
+    """The measurement is complete here. The cycle only leaves the stack fresh, so if it fails the
+    command fails, but the recorded run stays usable (`--analyze`)."""
+    note(event="finished", seconds=seconds)
+    print(f"  protocol finished in {seconds}s", flush=True)
+    _cli("cycle", "--domain", domain, "--steps", "dbt,collect,embed")
+
+
+def refresh_index(domain):
+    _cli("embed", "refresh", "--", "--domain", domain)
+
+
+def _utcnow():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+@dataclass(frozen=True)
+class Steps:
+    """What S8 and S9 need from the outside, so that their order can be tested without a stack."""
+    adapter: object
+    pool: Callable                      # pool(scenario)
+    note: Callable
+    gold: Callable                      # rebuild Gold until it agrees with the source
+    index: Callable
+    now: Callable = _utcnow
+    sleep: Callable = time.sleep
+
+
+def expiry(do, rng, hits):
+    """S8: entities stop being eligible because time passes. No row changes, so no event is sent."""
+    chosen, at = sorted({rng.choice(h[:3]) for h in hits}), do.now() + dt.timedelta(seconds=EXPIRY_LEAD)
+    do.note(event="S8", expired=chosen, expires_at=at.isoformat())
+    try:
+        do.adapter.expire(chosen, at)
+        do.gold()
+        do.index()
+        # An index built after the expiry never held them, and every policy would look perfect.
+        held = do.adapter.indexed(chosen)
+        if do.now() >= at or held != len(chosen):
+            raise RuntimeError(f"S8 not measurable: the index holds {held} of {len(chosen)} entities and they expire at "
+                               f"{at:%H:%M:%S}, now {do.now():%H:%M:%S}; raise EXPIRY_LEAD")
+        do.sleep((at - do.now()).total_seconds() + 5)
+        # The source's clock decides, and it is not this one. Recording early would show no stale hit at all.
+        for _ in range(24):
+            alive = do.adapter.still_eligible(chosen)
+            if not alive:
+                break
+            do.sleep(5)
+        else:
+            raise RuntimeError(f"S8 not measurable: {alive} of {len(chosen)} entities are still eligible two minutes "
+                               "after they should have expired; compare the clocks of host and containers")
+        do.pool("S8")
+    finally:
+        do.adapter.restore()
+    do.gold()
+    do.index()
+
+
+def bulk_closure(do, rng, hits):
+    """S9: many hits of one query stop being eligible together."""
+    try:
+        do.note(event="S9", closed=do.adapter.revoke_groups(hits))
+        do.gold()
+        do.pool("S9")
+    finally:
+        do.adapter.restore()
+    do.gold()
+    do.index()
 
 
 def _last_pools(run, trial, scenario):
@@ -195,40 +211,40 @@ def _last_pools(run, trial, scenario):
     return [r for r in rows if (r["run"], r["trial"], r["scenario"]) == (run, trial, scenario)]
 
 
-def protocol(run, trials, seed, quick, only, log):
-    src, t0 = Source(), time.monotonic()
+def protocol(domain, run, trials, seed, quick, only, log):
+    src, t0 = load_adapter(domain), time.monotonic()
 
     def pool(trial, scenario):
-        _job("--pool", json.dumps(dict(run=run, trial=trial, scenario=scenario)))
+        _job("--pool", json.dumps(dict(domain=domain, run=run, trial=trial, scenario=scenario)))
         print(f"  [{time.monotonic() - t0:6.0f}s] trial {trial} {scenario} recorded", flush=True)
 
     def note(**fields):
-        log.write(json.dumps(dict(run=run, at=dt.datetime.now(dt.timezone.utc).isoformat(), **fields)) + "\n")
+        log.write(json.dumps(dict(domain=domain, run=run, at=dt.datetime.now(dt.timezone.utc).isoformat(), **fields)) + "\n")
         log.flush()
 
     def measure_cost():
         """Read-only, so it can run while a waiting period passes."""
-        note(event="cost", rows=_job("--cost", "3"))
+        note(event="cost", rows=_job("--cost", domain, "3"))
         from tools.trino import scalar
         scans, statements = {}, {}
         for policy in COST_POLICIES:
-            before, since = src.scans(), scalar("SELECT to_iso8601(current_timestamp)")
-            _job("--block", policy)
+            before, since = _scans(src), scalar("SELECT to_iso8601(current_timestamp)")
+            _job("--block", domain, policy)
             time.sleep(12)                          # PostgreSQL reports idle sessions' counters late
-            scans[policy] = src.scans() - before
+            scans[policy] = _scans(src) - before
             statements[policy] = scalar(
                 "SELECT count(*) FROM system.runtime.queries WHERE \"user\"='mosaic-jobs' "
-                "AND query LIKE '%postgresql.public.inventory%' "
+                f"AND query LIKE '%postgresql.{src.live_relation}%' "
                 f"AND created >= from_iso8601_timestamp('{since}')")
-        note(event="source_reads", queries=len(QUERIES), scans=scans, statements=statements)
+        note(event="source_reads", queries=len(load_queries(domain)), scans=scans, statements=statements)
 
     def relational(trial, rng, hits):
-        """S1-S4: stock and price move, the text does not."""
-        sold = sorted({rng.choice(h[:3]) for h in hits})
-        note(event="S1", trial=trial, sold_out=sold)
-        src.set_stock({key: 0 for key in sold})
+        """S1-S4: facts move, the text does not."""
+        gone = sorted({rng.choice(h[:3]) for h in hits})
+        note(event="S1", trial=trial, invalidated=gone)
+        src.invalidate(gone)
         pool(trial, "S1")                       # the source knows, Gold does not
-        refresh_gold()
+        refresh_gold(src)
         pool(trial, "S2")                       # Gold knows, the index does not
         if trial == 0 and not quick:
             resume = time.monotonic() + 330     # past one Gold SLA (300 s) for real
@@ -237,24 +253,24 @@ def protocol(run, trials, seed, quick, only, log):
             pool(trial, "S2-waited")
 
         src.restore()
-        refresh_gold()
-        _cli("embed", "refresh")
-        repriced = {key: rng.uniform(0.8, 1.2) for h in hits for key in rng.sample(h[:10], 3)}
-        note(event="S3", trial=trial, repriced=repriced)
-        src.scale_price(repriced)
-        refresh_gold()
+        refresh_gold(src)
+        refresh_index(domain)
+        adjusted = {key: rng.uniform(0.8, 1.2) for h in hits for key in rng.sample(h[:10], 3)}
+        note(event="S3", trial=trial, adjusted=adjusted)
+        src.adjust(adjusted)
+        refresh_gold(src)
         pool(trial, "S3")
 
         src.restore()
         gone = sorted({rng.choice(h[:3]) for h in hits})
-        note(event="S4", trial=trial, restocked=gone)
-        src.set_stock({key: 0 for key in gone})
-        refresh_gold()
-        _cli("embed", "refresh")                # an index built while they were sold out
+        note(event="S4", trial=trial, revalidated=gone)
+        src.invalidate(gone)
+        refresh_gold(src)
+        refresh_index(domain)                # an index built while they were ineligible
         src.restore()
-        refresh_gold()
+        refresh_gold(src)
         pool(trial, "S4")
-        _cli("embed", "refresh")
+        refresh_index(domain)
 
     def textual(trial, rng, hits):
         """S6 and S7: the same entities get a harmless edit, then the content of something else.
@@ -263,82 +279,87 @@ def protocol(run, trials, seed, quick, only, log):
         reference order. The index is current when either change is made.
         """
         chosen = sorted({rng.choice(h[:3]) for h in hits})
-        rows = {int(i): (name, text, int(cat)) for i, name, text, cat in
-                src.pg.query_rows("SELECT id, name, description, category_id FROM products")}
         note(event="S6", trial=trial, edited=chosen)
-        src.set_text({i: (rows[i][0], rows[i][1] + EDIT, rows[i][2]) for i in chosen})
-        refresh_gold()
+        src.edit_text(chosen)
+        refresh_gold(src)
         pool(trial, "S6")
-        _cli("embed", "refresh")
+        refresh_index(domain)
         pool(trial, "S6-refreshed")
 
-        # Exchange name, description and category with an entity of another category, so the
-        # catalogue as a whole keeps the same content.
-        free = sorted(set(rows) - set(chosen))
-        rng.shuffle(free)
-        swapped = {}
-        for i in chosen:
-            j = next(j for j in free if j not in swapped and rows[j][2] != rows[i][2])
-            swapped[i], swapped[j] = rows[j], rows[i]
-        names = dict(src.pg.query_rows("SELECT id, name FROM categories"))
-        note(event="S7", trial=trial, rewritten=chosen, leaves={i: names[str(row[2])] for i, row in swapped.items()})
-        src.set_text(swapped)
-        refresh_gold()
+        # The adapter exchanges content between labels, so the collection keeps the same content.
+        leaves = src.rewrite(chosen, rng)
+        note(event="S7", trial=trial, rewritten=chosen, leaves=leaves)
+        refresh_gold(src)
         pool(trial, "S7")
-        _cli("embed", "refresh")
+        refresh_index(domain)
         pool(trial, "S7-refreshed")
         src.restore()
-        refresh_gold()
-        _cli("embed", "refresh")
+        refresh_gold(src)
+        refresh_index(domain)
 
-    leaves = src.pg.query_rows("SELECT p.id, c.name FROM products p JOIN categories c ON c.id=p.category_id")
-    note(event="start", trials=trials, seed=seed, quick=quick, only=only, leaves={int(i): name for i, name in leaves})
+    recovered = src.recover()
+    if recovered:
+        print(f"  put back {recovered} changes that an interrupted run had left at the source", flush=True)
+    revision = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT, capture_output=True,
+                              text=True).stdout.strip()
+    note(event="start", revision=revision, recovered=recovered, trials=trials, seed=seed, quick=quick, only=only, leaves=src.labels(),
+         supports=sorted(src.supports), pairs=src.pairs())
     try:
-        refresh_gold(changed=False)
-        _cli("embed", "refresh")
+        refresh_gold(src, changed=bool(recovered))
+        refresh_index(domain)
         for trial in range(trials):
             rng = random.Random(f"{seed}-{trial}")
             pool(trial, "S0")
             hits = [[key for key, _ in row["ann"]] for row in _last_pools(run, trial, "S0")]
-            if only != "text":
+            if only == "all":
                 relational(trial, rng, hits)
-            textual(trial, random.Random(f"{seed}-{trial}-text"), hits)
+            if only != "extra":
+                textual(trial, random.Random(f"{seed}-{trial}-text"), hits)
+            if only != "text":
+                do = Steps(src, lambda name, trial=trial: pool(trial, name), lambda **kw: note(trial=trial, **kw),
+                           lambda: refresh_gold(src), lambda: refresh_index(domain))
+                for name, step in (("S8", expiry), ("S9", bulk_closure)):
+                    if name in src.supports:
+                        step(do, random.Random(f"{seed}-{trial}-{name}"), hits)
     finally:
-        if src.stock or src.price or src.text:
+        if src.dirty:
             print("  restoring the source", flush=True)
             src.restore()
-    if not quick and only != "text":
-        subprocess.run([sys.executable, "-m", "tools.loadgen.run", "start", "--rate", "25", "--duration", "60"],
-                       cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
-        pool(0, "S5-before")
-        refresh_gold()
-        pool(0, "S5-after")
-    if quick or only == "text":
+    if not quick and only == "all":
+        try:
+            src.traffic(60)
+            pool(0, "S5-before")
+            refresh_gold(src)
+            pool(0, "S5-after")
+        finally:
+            if src.dirty:
+                src.restore()
+                refresh_gold(src)
+    if quick or only != "all":
         measure_cost()
-    _cli("cycle", "--steps", "dbt,collect,embed")
-    note(event="finished", seconds=round(time.monotonic() - t0))
-    print(f"  protocol finished in {time.monotonic() - t0:.0f}s", flush=True)
+    close_run(domain, note, round(time.monotonic() - t0))
 
 
 def main():
     if sys.argv[1:2] == ["--pool"]:
         return record_pools(json.loads(sys.argv[2]))
     if sys.argv[1:2] == ["--cost"]:
-        return record_cost(int(sys.argv[2]))
+        return record_cost(sys.argv[2], int(sys.argv[3]))
     if sys.argv[1:2] == ["--block"]:
-        return run_block(sys.argv[2])
+        return run_block(sys.argv[2], sys.argv[3])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--domain", choices=domains(), default="ecommerce")
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--seed", default="20261222")
     parser.add_argument("--quick", action="store_true")
-    parser.add_argument("--only", choices=["all", "text"], default="all")
+    parser.add_argument("--only", choices=["all", "text", "extra"], default="all")
     parser.add_argument("--analyze", action="store_true")
     args = parser.parse_args()
     from experiments import e4_analyze
     if not args.analyze:
         with (ROOT / "experiments/results/e4_runs.jsonl").open("a", encoding="utf-8") as log:
-            protocol(uuid.uuid4().hex[:10], args.trials, args.seed, args.quick, args.only, log)
-    return e4_analyze.main()
+            protocol(args.domain, secrets.token_hex(5), args.trials, args.seed, args.quick, args.only, log)
+    return e4_analyze.main(args.domain)
 
 
 if __name__ == "__main__":

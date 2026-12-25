@@ -1,0 +1,19 @@
+{
+  "titles": {
+    "S0": "nothing changed",
+    "S1": "closed, Gold not rebuilt yet",
+    "S2": "closed, Gold rebuilt",
+    "S3": "salary changed, still open",
+    "S4": "reopened, index built before",
+    "S5-before": "60 s of traffic, Gold not rebuilt",
+    "S5-after": "60 s of traffic, Gold rebuilt",
+    "S6": "harmless edit of the text",
+    "S7": "text replaced by another posting's",
+    "S8": "deadline passed, no row changed, Gold not rebuilt",
+    "S9": "whole companies withdrew their postings, Gold rebuilt"
+  },
+  "label_metric": "right role family, open and before its deadline at the source.",
+  "s7_text": "The same postings in both: one of each query's top three index hits. S6 appends a sentence that says nothing about the job. S7 gives it the title, description and role family of a posting from another family. The reference order comes from the pool recorded after the index was refreshed. **Wrong content@10** is the share of slots held by a posting whose new content belongs to another role family than the query. `re-embed` is an emulation, not a feature: the same hits, ordered as if changed texts were embedded at query time.",
+  "live_relation": "the live postings table",
+  "limits": "One machine, 2,000 synthetic postings and one relational score (priority). Text comes from a controlled vocabulary, so families are more separable than real ones. Deadlines lie 180 to 540 days ahead, longer than in reality, so that the corpus does not shrink between runs. S6 and S7 are the two extremes of a text change; real edits lie between them. The vector store shares a PostgreSQL server with the source, so the timings understate what isolating the source would save."
+}

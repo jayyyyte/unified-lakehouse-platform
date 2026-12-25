@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from experiments.e4_adapter import forget  # noqa: E402
 from mosaic import COMPOSE, docker_bin, docker_env  # noqa: E402
 
 # Load order matters: every table's foreign keys must already be satisfiable.
@@ -175,6 +176,7 @@ def main() -> int:
 
     if a.truncate:
         print("truncating target tables...")
+        forget("ecommerce")
         psql("TRUNCATE inventory, products, users, categories RESTART IDENTITY CASCADE")
         mysql("SET foreign_key_checks=0; TRUNCATE payments; TRUNCATE order_items; "
               "TRUNCATE orders; SET foreign_key_checks=1;")
