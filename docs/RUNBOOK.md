@@ -80,12 +80,22 @@ existed`. Chạy một lần cho mỗi domain: `python mosaic.py embed refresh -
 `python mosaic.py e4` chạy quy trình ở [ADR 0011](adr/0011-evidence-based-fusion.md), mất khoảng 25 phút
 với ba lượt (thêm khoảng 10 phút cho hai kịch bản đổi mô tả S6, S7; `e4 --only text` chỉ chạy hai kịch bản đó). Lệnh tự refresh hai kênh; điều duy nhất cần là **không có tác nhân ghi nào khác**. Bài đo đổi tạm
 tồn kho, giá, tên, mô tả và nhóm hàng của vài chục sản phẩm rồi khôi phục cả giá trị lẫn timestamp, kể cả khi lỗi giữa chừng. Nếu
-tiến trình bị tắt cứng thì phần khôi phục không chạy: xem các sự kiện `S1`, `S3`, `S4`, `S6`, `S7` cuối cùng trong
-`experiments/results/e4_runs.jsonl` để biết sản phẩm nào bị đổi. Pha S5 chạy `loadgen` 60 giây và **không** được
+tiến trình bị tắt cứng, giá trị gốc còn trong `experiments/results/e4_undo_<domain>.jsonl`: **đừng xoá file này**, chạy lại `e4` cho đúng
+domain đó và nó tự khôi phục trước khi đo. Pha S5 chạy `loadgen` 60 giây và **không** được
 hoàn tác. `e4 --quick --trials 1` là bản rút gọn, bỏ lần đợi thật và pha S5. `e4 --analyze` tính lại báo cáo từ dữ liệu
 đã ghi, không cần stack. Log của dbt và embed nằm ở `logs/e4.log`. Chạy reconcile sau lần đo. `python -m tools.lakehouse.verify_m5` tạm tắt
 heartbeat MySQL rồi khôi phục. Tùy chọn `--stop-worker` dừng riêng Connect
 để kiểm tra cả hai nguồn. Không chạy đồng thời với E4.
+
+`python mosaic.py e4 --domain jobmarket` chạy cùng quy trình trên domain thứ hai, thêm S8 và S9 ([ADR 0012](adr/0012-multi-domain-e4.md)). Thời
+gian thật ngày 2026-12-26: `jobmarket` 54 phút, `ecommerce` 31 phút. Ba điều cần nhớ:
+
+- **Đợi vài phút sau `up`** rồi mới đo, nếu không watermark đầu lượt còn cũ (STATUS finding 31).
+- Chạy lần lượt, `jobmarket` trước: báo cáo `ecommerce` đã nằm trong git, ghi đè nó làm lượt sau bị đánh dấu `-dirty`.
+- S5 của `jobmarket` được hoàn tác, của `ecommerce` thì không.
+
+Tạo lại bộ dữ liệu `jobmarket`: `python mosaic.py generate --domain jobmarket`, rồi `python -m domains.jobmarket.seed.load`. Đừng `TRUNCATE`
+các bảng này: Debezium bỏ qua truncate, nên dòng cũ sẽ còn mãi trong Silver.
 
 Sinh corpus mới bằng `python -m tools.seed.generate --scale full --out .seed/full`
 trong thư mục mới. `python -u -m experiments.full_run` dùng project mosaicfull

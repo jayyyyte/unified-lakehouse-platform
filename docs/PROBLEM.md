@@ -245,10 +245,14 @@ bất biến. Dòng RAG đáng chú ý nhất: đây là dạng ứng dụng đa
    §1.2).
 
 Cả hai cách chỉ thuyết phục được khi có **con số**: stale-hit rate@10 giảm mà nDCG@10 không giảm, đo so
-với oracle trên dữ liệu của chính họ. E4 ([e4_evidence_report.md](../experiments/results/e4_evidence_report.md), 40 truy vấn)
-cho thấy điều đó khi Gold **đã** cập nhật: stale-hit từ 0,104 xuống 0, nDCG từ 0,963 lên 0,987, không đọc OLTP. Từ lúc nguồn đổi
+với oracle trên dữ liệu của chính họ. E4 ([ecommerce](../experiments/results/e4_evidence_report.md),
+[jobmarket](../experiments/results/e4_evidence_report_jobmarket.md), mỗi domain 40 truy vấn) cho thấy điều đó khi Gold **đã** cập nhật: stale-hit từ
+0,105 xuống 0 ở cả hai, nDCG từ 0,961 lên 0,983 và từ 0,952 lên 0,991, không đọc OLTP. Từ lúc nguồn đổi
 tới lần build Gold kế tiếp thì chưa có lợi ích nào so với RRF. Nói cách khác, cửa sổ lỗi giảm từ chu kỳ refresh index xuống chu
 kỳ build Gold ([ADR 0011](adr/0011-evidence-based-fusion.md)).
+
+Một đường cơ sở đơn giản hơn, RRF chỉ xếp kênh SQL trong kết quả của index, cũng loại hết stale hit loại này và có độ liên quan cao hơn. Phần
+giá trị riêng của fusion theo bằng chứng là khi **văn bản** đổi ([ADR 0012, mục F](adr/0012-multi-domain-e4.md)).
 
 ### Với đồ án, "sản phẩm cuối" được đánh giá bằng gì
 
@@ -257,8 +261,8 @@ Không phải bằng việc có bán được hay không, mà bằng ba điều 
 | Điều cần chứng minh | Phép thử | Trạng thái |
 |---|---|---|
 | Hệ thống chạy thật, end-to-end | M1–M5, `python mosaic.py doctor`, `python mosaic.py freshness` | done, verified |
-| Lỗi tái hiện được, và bản sửa **đo được** là có hiệu quả | `stockout` + `python mosaic.py e4` ([e4_evidence_report.md](../experiments/results/e4_evidence_report.md)) | đã đo, 40 truy vấn; đúng khi Gold đã cập nhật ([ADR 0011](adr/0011-evidence-based-fusion.md)) |
-| Đây là nền tảng, không phải code viết riêng cho một bài toán | `check-abstraction`, `test-domain --domain jobmarket` | done, verified (L3) |
+| Lỗi tái hiện được, và bản sửa **đo được** là có hiệu quả | `stockout` + `python mosaic.py e4` ([e4_evidence_report.md](../experiments/results/e4_evidence_report.md)) | đã đo trên hai domain, mỗi domain 40 truy vấn; đúng khi Gold đã cập nhật ([ADR 0012](adr/0012-multi-domain-e4.md)) |
+| Đây là nền tảng, không phải code viết riêng cho một bài toán | `check-abstraction`, `test-domain --domain jobmarket`, `e4 --domain jobmarket` | done, verified (L3) |
 
 ---
 
@@ -320,7 +324,7 @@ platform**, dưới dạng một domain thứ hai chạy trên nó mà không ph
 | Nguồn → Bronze → Silver → Gold, kênh chậm (M0–M4) | Đã chạy và kiểm chứng. **L0 tái hiện được bằng một lệnh** (`python mosaic.py embed-verify`); [ADR 0006](adr/0006-m4-embedding-pipeline.md) giải thích kênh chậm "sai" thế nào chứ không chỉ "già" |
 | [M5] N1 Freshness Registry | Đã chạy trên hai domain (`collect`, `freshness`); phân biệt được `fresh`, `idle`, `stalled`, `unproven` ([ADR 0008](adr/0008-m5-idle-source-watermark.md)) |
 | [M6] N2 fusion | Chạy trên hai domain. Loại hết stale hit khi Gold đã cập nhật; **không hơn RRF khi Gold chưa biết** ([ADR 0011](adr/0011-evidence-based-fusion.md)) |
-| [M7] Thí nghiệm | E1 xong. E4 đã đo với 40 truy vấn. E2, E3 là phép đo thí điểm trên 8,3 triệu dòng |
+| [M7] Thí nghiệm | E1 xong. E4 đã đo trên hai domain, mỗi domain 40 truy vấn. E2, E3 là phép đo thí điểm trên 8,3 triệu dòng |
 | [M8] N3, domain thứ hai, console | Lan truyền tag, `jobmarket`, console đã chạy. **Chưa có** phân quyền theo role lúc truy vấn (OPA, 5 role của GR1 Table 4.6) |
 
 ---

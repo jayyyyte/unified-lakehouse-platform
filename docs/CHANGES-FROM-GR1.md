@@ -1040,7 +1040,7 @@ của kênh ANN là **3,9 · 10⁻¹⁸¹**. Cả kênh ngữ nghĩa bị xoá k
 ### Evidence
 
 E4, 40 truy vấn × 3 lượt ([báo cáo](../experiments/results/e4_evidence_report.md)). Các sản phẩm đứng đầu vừa hết hàng và Gold
-**đã biết**. Sau khi đợi thật 348 giây:
+**đã biết**. Lượt ngày 2026-12-22, sau khi đợi thật 348 giây:
 
 | Policy | Stale-hit@10 |
 |---|---:|
@@ -1049,6 +1049,13 @@ E4, 40 truy vấn × 3 lượt ([báo cáo](../experiments/results/e4_evidence_r
 | ADR 0011 | 0 |
 
 Dùng công thức độ tươi của GR1 cho kết quả tệ hơn không dùng gì.
+
+Đo lại 2026-12-26 trên `ecommerce`, đợi thật 341 giây: 0,110 / **0,128** / 0. Trên `jobmarket`, phép đợi thật không dùng được cho Eq. 5.2 vì watermark đầu
+lượt còn cũ 17,5 giờ. Ở hai lượt còn lại, Eq. 5.2 có stale-hit 0,107 tại S2, ADR 0011 là 0
+([ADR 0012, mục F](adr/0012-multi-domain-e4.md)).
+
+**Giới hạn phải nêu kèm:** RRF chỉ xếp kênh SQL trong kết quả của index cũng đạt 0 ở S2, với nDCG theo nhãn cao hơn. Phần ADR 0011 làm tốt
+hơn là khi văn bản đổi: sai nội dung@10 là 0,019 / 0,067, so với 0,114 / 0,116 (`ecommerce` / `jobmarket`).
 
 ### Impact on GR1's claims
 
@@ -1369,6 +1376,9 @@ còn thời gian).
 
 **Ta thêm:** `domains/jobmarket/` (tin tuyển dụng và ứng viên), chạy trên **đúng các binary đó**. Thêm
 nó chỉ cần thêm DDL nguồn và một `retrieval.yaml`, không gì khác.
+
+*(Cập nhật 2026-12-26)* Domain này nay có 2.000 tin, 40 truy vấn có nhãn và chạy cùng thực nghiệm E4 với `ecommerce`, qua một adapter trong
+`domains/jobmarket/e4/`. Mười giả thuyết chung cho cùng kết luận ở hai domain ([ADR 0012](adr/0012-multi-domain-e4.md)).
 
 Nó có cùng *hình dạng* và không dùng chung *từ* nào: mô tả công việc là kênh ngữ nghĩa chậm; "còn
 tuyển", số lượng tuyển, điều chỉnh lương là các thông tin giao dịch nhanh. Lỗi là cùng một lỗi và dễ

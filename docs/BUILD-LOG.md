@@ -3,7 +3,19 @@
 **Ghi chép theo ngày và theo milestone: đã xây gì, kiểm chứng thế nào, và mỗi lần chạy thực sự đo
 được gì.**
 
-Last updated: 2026-12-23 · M0–M8 + rà soát tổng thể
+Last updated: 2026-12-26 · M0–M8 + E4 trên hai domain
+
+### 2026-12-25/26 · E4 trên hai domain, bộ dữ liệu `jobmarket`
+
+- `jobmarket`: từ 4 lên 2.000 tin tiếng Anh, 24 nhóm nghề, 120 công ty, 150 cặp gần trùng, 40 truy vấn có nhãn. Nạp bằng upsert và
+  `DELETE` qua CDC, không `TRUNCATE`; đã kiểm tra dòng bị xoá biến mất khỏi Gold.
+- E4 tách adapter theo domain (`domains/<domain>/e4/`), thêm đường cơ sở `rrf_narrow` và hai kịch bản S8 (hết hạn theo giờ), S9 (đóng hàng
+  loạt). Công thức fusion không đổi. Số cũ của `ecommerce` tính lại từ pool đã ghi giữ nguyên.
+- Review độc lập trước khi đo: 5 lỗi quan trọng, 3 đã sửa (tắt cứng để lại nguồn bị đổi, S8 tin đồng hồ máy host, code chung ghi cứng cấu
+  hình), 2 ghi thành giới hạn.
+- Đo chính thức: 36 và 30 tập pool, đủ 40 truy vấn mỗi tập. H1–H7, H9, H10 đúng và H8 sai ở **cả hai** domain; H11, H12 đúng ở `jobmarket`.
+- Kết quả bất lợi, ghi nguyên: `rrf_narrow` hơn `freshness_weighted` 0,305 / 0,409 nDCG theo nhãn ở S2 (`ecommerce` / `jobmarket`).
+- Unit test 78/78 trên Windows và Linux. Chi tiết: [ADR 0012, mục F](adr/0012-multi-domain-e4.md).
 
 ### 2026-12-23 · Chỉ phạt khi văn bản đổi; E4 thêm S6, S7
 
@@ -1007,7 +1019,7 @@ Máy đọc được, append-only, mỗi dòng một object JSON. Đây là th�
 | `experiments/results/bronze_events.jsonl` | `bronze-verify` | các lần chạy exactly-once, Spark-replay và latency |
 | `experiments/results/lakehouse_events.jsonl` | `tools.lakehouse.reconcile` | số missing / extra / differing từng bảng |
 | `experiments/results/e1_cdc_events.jsonl` | `e1` | một entry mỗi phase của E1, kể cả lần DDL fail; `--phase report` đọc entry mới nhất của mỗi phase |
-| `experiments/results/e4_runs.jsonl`, `e4_pools.jsonl` | `e4` (từ 2026-12-22) | sự kiện của từng lần chạy (sản phẩm bị đổi, chi phí, số câu lệnh) và tập ứng viên thô của từng truy vấn; `e4 --analyze` tính lại báo cáo từ hai file này |
+| `experiments/results/e4_runs.jsonl`, `e4_pools.jsonl` | `e4` (từ 2026-12-22; từ 2026-12-25 có trường `domain`, dòng cũ là `ecommerce`) | sự kiện của từng lần chạy (sản phẩm bị đổi, chi phí, số câu lệnh) và tập ứng viên thô của từng truy vấn; `e4 --analyze` tính lại báo cáo từ hai file này |
 | `experiments/results/e4_fusion.jsonl` | `e4` (bản cũ, tới 2026-12-22) | mỗi lượt hai dòng: trạng thái trước kèm pha idle, rồi pha stockout; có danh sách khoá của từng policy |
 | `.seed/full/runtime/experiments/results/` | `e2`, `e3` ở phiên `full` | ledger của phiên độc lập, không nằm trong thư mục kết quả chính |
 | `experiments/results/embedding_events.jsonl` | `embed refresh` / `embed recall` / `embed-verify` | mỗi refresh (snapshot đã pin, số dòng, `refreshed_at`, tuổi lúc ra đời, thời gian từng giai đoạn, model revision, kết quả guard, kể cả lần bị từ chối), mỗi lần đo recall, mỗi lần nghiệm thu |

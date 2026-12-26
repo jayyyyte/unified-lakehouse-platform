@@ -2,7 +2,7 @@
 
 *(Multi-domain E4: cùng kịch bản, công thức và thước đo; mỗi domain chỉ khai báo cách tạo thay đổi ở nguồn của nó)*
 
-**Status:** **Đã duyệt 2026-12-25. Chưa có code** · **Date:** 2026-12-25 · **Relates to:**
+**Status:** **Đã duyệt 2026-12-25. Đã có code và đã đo 2026-12-26 (mục F)** · **Date:** 2026-12-25 · **Relates to:**
 [ADR 0011](0011-evidence-based-fusion.md) (công thức, E4 bản 2); [STATUS](../STATUS.md) finding 30; PROBLEM.md L3.
 
 > **Mục D (giả thuyết) được viết trước khi đo.** Kết quả sẽ ghi vào mục F, không sửa mục D.
@@ -149,6 +149,91 @@ Trước khi commit: `check-abstraction` và toàn bộ unit test pass.
 
 ---
 
-## F. Kết quả
+## F. Kết quả (đo 2026-12-26)
 
-*Chưa đo.*
+Báo cáo đầy đủ: [jobmarket](../../experiments/results/e4_evidence_report_jobmarket.md),
+[ecommerce](../../experiments/results/e4_evidence_report.md). Mỗi domain 40 truy vấn × 3 lượt, trên commit `72d2e1e`. Ledger ghi
+`72d2e1e-dirty` vì `mosaic.py` có ba dòng comment được rút ngắn trước khi đo; code chạy không khác.
+
+| Domain | Run | Số kịch bản × lượt | Thời gian |
+|---|---|---:|---:|
+| `jobmarket` | `fe3ca85590` | 36, đủ 40 truy vấn mỗi pool | 3.217 giây |
+| `ecommerce` | `7fe6a36ab7` | 30, đủ 40 truy vấn mỗi pool | 1.838 giây |
+
+Sau khi đo: dữ liệu `jobmarket` giống hệt trước khi đo. Ở `ecommerce`, tên, mô tả và nhóm của 1.000/1.000 sản phẩm đúng như seed;
+giá và tồn kho chỉ đổi do tải S5. `reconcile` khớp 12/12 bảng.
+
+### F1. Giả thuyết
+
+| | `ecommerce` | `jobmarket` | Số đo chính (`ecommerce` / `jobmarket`) |
+|---|---|---|---|
+| H1 | đúng | đúng | 960/960 thứ hạng lúc yên bằng RRF, ở mỗi domain |
+| H2 | đúng | đúng | `freshness_weighted` 0 ở mọi tuổi; hai công thức cũ tới 0,121 / 0,120 |
+| H3 | đúng | đúng | Gold chưa biết: bằng RRF, 0,114 / 0,149 |
+| H4 | đúng | đúng | `v2` mất 0,008 / 0,009 nDCG khi chỉ đổi giá hoặc lương |
+| H5 | đúng | đúng | 0 câu lệnh tới nguồn; post-filter 40 |
+| H6 | đúng | đúng | sai nội dung@10: RRF 0,099 / 0,161; `freshness_weighted` 0,019 / 0,067 |
+| H7 | đúng | đúng | sửa nhẹ làm mất 0,023 / 0,059 nDCG |
+| H8 | **sai** | **sai** | embed lại lúc truy vấn thua mức phạt ở S7: −0,007 / −0,004 |
+| H9 | đúng | đúng | S2: `rrf_narrow` 0, `freshness_weighted` 0 |
+| H10 | đúng | đúng | sai nội dung@10: `freshness_weighted` 0,019 / 0,067; `rrf_narrow` 0,114 / 0,116 |
+| H11 | không áp dụng | đúng | S8: RRF 0,110; `freshness_weighted` 0 dù không build lại Gold |
+| H12 | không áp dụng | đúng | S9: stale-hit 0, luôn đủ 10 kết quả; mỗi lượt đóng 617 tin |
+
+**Mười giả thuyết chạy được ở cả hai domain cho cùng kết luận,** kể cả giả thuyết sai. Công thức và phần chấm điểm là một; hai domain
+chỉ khác adapter, truy vấn và nhãn.
+
+### F2. `rrf_narrow` hơn `freshness_weighted` về độ liên quan
+
+nDCG theo nhãn (đúng nhóm và còn hiệu lực):
+
+| | RRF | `freshness_weighted` | `rrf_narrow` | `rrf_narrow` trừ `freshness_weighted` |
+|---|---:|---:|---:|---|
+| `ecommerce`, S2 | 0,360 | 0,386 | **0,691** | +0,305 [0,236; 0,369] |
+| `jobmarket`, S2 | 0,475 | 0,535 | **0,944** | +0,409 [0,362; 0,454] |
+| `jobmarket`, S8 | 0,470 | 0,530 | **0,946** | +0,416 [0,371; 0,461] |
+| `jobmarket`, S9 | 0,455 | 0,502 | **0,951** | +0,450 [0,400; 0,499] |
+| `ecommerce`, S7 | 0,360 | 0,385 | **0,609** | |
+| `jobmarket`, S7 | 0,446 | 0,504 | **0,813** | |
+
+*(Khoảng tin cậy 95%, bootstrap theo truy vấn, tính lại từ pool đã ghi. So sánh này không có trong giả thuyết viết trước, nên là
+quan sát thêm, không phải kiểm định.)*
+
+Lý do: kênh SQL xếp **toàn bộ** thực thể theo tồn kho hoặc `priority`, không liên quan tới câu hỏi. RRF rộng vì vậy đưa nhiều kết quả
+lạc đề vào top 10. Thu hẹp kênh SQL trong kết quả của index loại bỏ phần đó.
+
+- Khi chỉ có **thông tin nhanh** đổi (hết hàng, đóng tin, hết hạn), thu hẹp đã đủ để loại kết quả lỗi thời.
+- Khi **văn bản** đổi, chỉ `freshness_weighted` giảm mạnh số kết quả sai nội dung (H10).
+- Hai cách sửa hai lỗi khác nhau. Kết hợp chúng là hướng tiếp theo hợp lý (FR-FUS-10), nhưng **chưa đo**.
+
+### F3. Chi phí
+
+p50 `ecommerce` / `jobmarket`: RRF 59 / 74 ms, post-filter 93 / 118 ms, `freshness_weighted` 96 / 115 ms. Fusion **không nhanh hơn**
+post-filter; lợi thế là không đọc nguồn.
+
+Mức phạt khi văn bản đổi chỉ có lợi trung bình nếu hơn 54% / 61% lần sửa văn bản là thay hẳn nội dung.
+
+### F4. Không được suy ra từ các số này
+
+- **H9 và vế "đủ 10 kết quả" của H12 gần như chắc đúng do thiết kế**, không phải bằng chứng mạnh. Với k = 60 và `depth` 50, thực thể
+  có ở cả hai kênh luôn đứng trên thực thể chỉ có ở một kênh.
+- **`jobmarket` chưa thử thách được phần tìm kiếm ngữ nghĩa.** Nhóm truy vấn khó đạt điểm bằng hoặc cao hơn nhóm thường (S0,
+  `rrf_narrow`: thường 0,914; gây nhầm 1,000; khác từ 0,986; gần trùng 1,000). Chỉ dùng index đã đạt 0,95 đến 0,99. Truy vấn được
+  giữ nguyên, không sửa sau khi thấy số.
+- **nDCG (oracle) của `rrf_narrow` không so được với các policy khác**, vì oracle là RRF rộng.
+- **`v1` và `gr1_eq52` ở `jobmarket` bị kéo lệch bởi lượt 0.** Lượt đo bắt đầu 13 giây sau khi Connect khởi động, nên watermark đầu
+  tiên còn cũ 17,5 giờ dù dữ liệu không đổi. Hai công thức này dùng tuổi tuyệt đối, nên bỏ gần hết kênh index. Ở S0, `v1` có nDCG 0,508 trong lượt
+  0 và 1,000 trong hai lượt sau. `freshness_weighted`, RRF và `rrf_narrow` không bị ảnh hưởng. H2 vẫn đúng: ở lượt 1 và 2, `gr1_eq52`
+  vẫn có stale-hit 0,107 ở S2.
+- **Số S8 của `v1` và `gr1_eq52` phụ thuộc thời gian chờ** (`EXPIRY_LEAD`, 240 giây).
+- Dữ liệu tổng hợp, một máy, điểm SQL chưa có ý nghĩa với người dùng.
+
+### F5. Khác với thiết kế, và việc để lại
+
+- `EXPIRY_LEAD` là 240 giây; build Gold và refresh index mất khoảng 100 giây.
+- Bảng gần trùng gộp S2, S8 và S9, vì riêng S2 có quá ít ca. Kết quả: 221 ca, `freshness_weighted` loại đúng 100% tin đã mất hiệu lực, nhưng chỉ
+  giữ tin còn mở trong top 10 ở 24% số ca (`rrf_narrow` 44%).
+- E4 ghi giá trị gốc ra đĩa trước khi sửa nguồn, nên lượt bị tắt cứng được khôi phục ở lần chạy sau. Đã thử kill thật trên cả hai domain.
+- Adapter hiện yêu cầu khoá số nguyên và quan hệ điều kiện nằm trong PostgreSQL. Domain không thoả sẽ phải sửa `experiments/`.
+- Chưa làm: E4 chờ watermark mới trước lượt 0; ghi tốc độ thật của S5 và phiên bản corpus vào ledger; đưa quy mô S9 vào báo cáo;
+  `mismatch_sql` của `ecommerce` chưa bắt dòng thiếu.

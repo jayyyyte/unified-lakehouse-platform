@@ -1,8 +1,12 @@
 # Implementation status (Trạng thái implement)
 
+**Cập nhật 2026-12-26.** E4 đã đo trên **cả hai domain** ([ADR 0012, mục F](adr/0012-multi-domain-e4.md)). `jobmarket` nay có 2.000 tin
+và 40 truy vấn có nhãn. Mười giả thuyết chung cho cùng kết luận ở hai domain (chín đúng, H8 sai). Phát hiện quan trọng nhất:
+thu hẹp kênh SQL trong kết quả của index (`rrf_narrow`) có độ liên quan cao hơn hẳn `freshness_weighted`; `freshness_weighted` chỉ hơn khi
+**văn bản** đổi. Phần kết quả của báo cáo GR2 phải nêu cả hai.
+
 **Cập nhật 2026-12-25.** Chốt phạm vi theo bài toán trong đặc tả v1.2, mục 2.9, và vẽ lại [sơ đồ kiến trúc](diagrams/system-architecture.md).
-Bốn yêu cầu mới, **chưa có code**: FR-LH-13, FR-FUS-10, FR-OPS-07, FR-EXP-07. Finding 30 ảnh hưởng tới kết luận của E4, cần xử lý
-trước khi viết phần kết quả.
+Bốn yêu cầu mới, **chưa có code**: FR-LH-13, FR-FUS-10, FR-OPS-07, FR-EXP-07. Finding 30 đã được đo chính thức ngày 2026-12-26.
 
 **Cập nhật 2026-12-23.** ADR 0011 được tạm duyệt. Fusion giờ chỉ phạt khi văn bản được embed đã đổi (`content_hash`): đổi giá hay tồn
 kho không còn làm giảm nDCG; kết quả sai nội dung giảm từ 9,9% xuống 1,9%. Mức phạt vẫn quá nặng với sửa nhẹ
@@ -42,8 +46,8 @@ này là một **snapshot** và bị ghi đè liên tục; còn lịch sử theo
 | **M4** | Trino federation + embedding pipeline | Kênh chậm (vector index) + đăng ký dataset | **done, verified**: index chỉ chứa thực thể đủ điều kiện lúc refresh kèm ảnh chụp fact nhanh; **L0 tái hiện end-to-end**; 14 dataset đã đăng ký. Quyết định: [ADR 0006](adr/0006-m4-embedding-pipeline.md) |
 | M5 | N1 Freshness Registry | CDC, bảng, vector | **Đã kiểm chứng** bốn trạng thái, cache anchor, no-op build, negative control MySQL, dừng và khôi phục worker. Đã dùng dừng có kiểm soát cho phép thử mất heartbeat. |
 | M6 | N2 Retrieval + fusion engine | SQL, ANN, RRF, post-filter, freshness-weighted | Đã chạy trên hai domain. Công thức mới ở [ADR 0011](adr/0011-evidence-based-fusion.md), tạm duyệt 2026-12-23. Có tác dụng khi Gold đã cập nhật, không hơn RRF khi Gold chưa biết |
-| M7 | Experiments E1–E4 | [E1](../experiments/results/e1_cdc_report.md), [E2/E3 full](../experiments/results/e2_e3_full_report.md), [E4 bản 2](../experiments/results/e4_evidence_report.md) | Đã chạy cả bốn. E2 dưới mốc 10 triệu dòng của GR1. E4 bản 2: 40 truy vấn, 3 lượt, giả thuyết chốt trước. |
-| M8 | N3, jobmarket, console | lineage, guard, demo, API | Đã kiểm tra lan truyền tag trên các phép chiếu khai báo, đóng và mở lại tin, dashboard, GET watermarks và POST query. POST stockout trả 403, 404 trong hai thử nghiệm âm và 200 với bảng tạm rollback. **Chưa có OPA và 5 role**, nên chưa đạt tiêu chí nghiệm thu M8 của SRS. |
+| M7 | Experiments E1–E4 | [E1](../experiments/results/e1_cdc_report.md), [E2/E3 full](../experiments/results/e2_e3_full_report.md), E4 [ecommerce](../experiments/results/e4_evidence_report.md), [jobmarket](../experiments/results/e4_evidence_report_jobmarket.md) | Đã chạy cả bốn. E2 dưới mốc 10 triệu dòng của GR1. E4 chạy trên hai domain, mỗi domain 40 truy vấn × 3 lượt, giả thuyết chốt trước. |
+| M8 | N3, jobmarket, console | lineage, guard, demo, API | Đã kiểm tra lan truyền tag trên các phép chiếu khai báo, đóng và mở lại tin (`test-domain` pass lại 2026-12-25 trên bộ 2.000 tin), dashboard, GET watermarks và POST query. POST stockout trả 403, 404 trong hai thử nghiệm âm và 200 với bảng tạm rollback. **Chưa có OPA và 5 role**, nên chưa đạt tiêu chí nghiệm thu M8 của SRS. |
 
 ---
 
@@ -145,6 +149,9 @@ phép đo này. PostgreSQL chọn HNSW cho cả 96.892 vector đủ điều ki�
 ef_construction=128, ef_search=40 cho recall@10 1,000 và p95 1,75 ms.
 Giữ cấu hình index phục vụ hiện tại để có baseline. Các bảng đo E2 và
 volume `mosaicfull_*` được giữ riêng, E3 dùng các bảng tạm rollback.
+
+**E4 trên hai domain (2026-12-26).** `jobmarket` run `fe3ca85590` (54 phút), `ecommerce` run `7fe6a36ab7` (31 phút). Sau khi đo:
+reconcile khớp 12/12 bảng, `doctor` pass. Pha S5 của `ecommerce` để lại đơn hàng mới (nay 51.243 orders); `jobmarket` khôi phục nguyên vẹn.
 
 **E4 bản 2 (2026-12-22).** Stack bật lại sau 9 ngày tắt, reconcile khớp 12 bảng trước và sau khi đo. Kết quả ở
 [ADR 0011 mục C](adr/0011-evidence-based-fusion.md). Pha S5 chạy `loadgen` 60 giây nên số đơn hàng đã tăng so với các con số
@@ -290,10 +297,22 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 29. **Dấu "đã đổi" của Gold quá thô cho fusion** (E4, 2026-12-22). `_src_ts` của `product_catalog` nhảy khi bất kỳ cột nào đổi. Chỉ 60
     giây tải đã làm 37% kết quả của index mang trạng thái `changed`, dù văn bản được embed không đổi. **Đã sửa 2026-12-23** bằng
     `content_hash`.
-30. **RRF có tập ứng viên hẹp cũng loại được hàng hết** (số thăm dò, 2026-12-25, tính offline trên tập ứng viên E4, chưa vào ledger).
+30. **RRF có tập ứng viên hẹp cũng loại được hàng hết** (thăm dò 2026-12-25; **đã đo chính thức 2026-12-26**, xem cuối mục).
     Nếu kênh SQL chỉ xếp trong 50 kết quả của index và Gold đã biết hàng hết, RRF có stale-hit@10 = 0 ở S2, bằng
     `freshness_weighted`. Lý do: với k = 60 và depth dưới 62, thực thể có ở cả hai kênh luôn đứng trên thực thể chỉ có ở một kênh.
-    `freshness_weighted` vẫn hơn khi văn bản đổi (S7: sai nội dung 0 so với 0,114). E4 cần thêm đường cơ sở này.
+    `freshness_weighted` vẫn hơn khi văn bản đổi (S7: sai nội dung 0 so với 0,114).
+    **Đo chính thức:** stale-hit@10 ở S2 bằng 0 trên cả hai domain. nDCG theo nhãn ở S2: `rrf_narrow` 0,691 / 0,944, `freshness_weighted`
+    0,386 / 0,535 (`ecommerce` / `jobmarket`). Ở S7, sai nội dung@10 là 0,114 / 0,116 so với 0,019 / 0,067 (số thăm dò "0" ở trên không lặp
+    lại). Hai cách sửa hai lỗi khác nhau; bản kết hợp chưa đo.
+31. **E4 chạy ngay sau `up` đo phải watermark cũ** (2026-12-26). Lượt 0 của `jobmarket` bắt đầu 13 giây sau khi Connect khởi động, watermark
+    còn cũ 17,5 giờ dù dữ liệu không đổi. `v1` và `gr1_eq52` vì vậy bỏ gần hết kênh index; `freshness_weighted`, RRF và `rrf_narrow` không bị ảnh hưởng.
+    Tránh: đợi vài phút sau `up`, chạy `collect` rồi xem `freshness`. Chưa sửa trong code E4.
+32. **Build Gold từng lỗi thoáng qua `Schema gold not found`** (một lần, 2026-12-25). Xảy ra ở `gold.orders` khi bốn model Gold cùng khởi
+    động; lần build kế tiếp 125/125. **Chưa rõ nguyên nhân**, nghi do Trino và Nessie. E4 thử lại tối đa 4 lần; `cycle` và `dbt` thì không. Không
+    lặp lại trong hai lượt đo ngày 2026-12-26.
+33. **Package `platform/` che module chuẩn khi chạy từ thư mục gốc trên Linux** (CI, 2026-12-25). `import uuid` gọi `platform.system()` và
+    hỏng; Windows bỏ qua nhánh này nên không lộ. Đã sửa ở E4. `experiments/e2_lakehouse.py` vẫn `import uuid`, nên `mosaic.py e2` nhiều khả
+    năng lỗi trên máy Linux (chưa thử).
 
 ## Open questions (câu hỏi còn mở)
 
@@ -354,8 +373,9 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 Thứ tự chốt ngày 2026-12-25. Công thức fusion giữ nguyên; chỉ tập ứng viên thay đổi. Báo cáo GR2 (gồm khảo sát tài liệu về tính
 mới, GR1 §5.3.4) viết song song.
 
-1. Thêm RRF có tập ứng viên hẹp làm đường cơ sở cho E4 (finding 30). Tính lại được từ tập ứng viên đã ghi, không cần bật stack.
-2. FR-FUS-10 và E5: thu hẹp kênh SQL bằng top-N, so với k-means. Viết giả thuyết trước khi đo.
+1. ~~Thêm RRF có tập ứng viên hẹp làm đường cơ sở cho E4 (finding 30).~~ Xong 2026-12-26, trên cả hai domain.
+2. FR-FUS-10 và E5: thu hẹp kênh SQL bằng top-N, so với k-means. **Thêm bản kết hợp** thu hẹp với bằng chứng độ tươi (finding 30).
+   Viết giả thuyết trước khi đo.
 3. FR-OPS-07: `cycle` kiểm tra thứ tự và cô lập lỗi.
 4. OPA với 5 role của GR1 Table 4.6 và masking lúc truy vấn, kèm `opa test`.
 5. FR-LH-13: luật chất lượng và bảng cách ly.

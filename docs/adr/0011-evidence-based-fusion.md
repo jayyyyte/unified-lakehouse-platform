@@ -115,7 +115,7 @@ index (hàng giờ) xuống chu kỳ Gold (vài phút) mà không thêm tải ch
 
 ### M6-B1. Truy vấn
 
-40 truy vấn, mỗi nhóm sản phẩm lá một truy vấn, viết tay, lưu ở `experiments/e4_queries.json`. Ba truy vấn đã dùng để hiệu
+40 truy vấn, mỗi nhóm sản phẩm lá một truy vấn, viết tay, lưu ở `domains/ecommerce/e4/queries.json` (trước 2026-12-25: `experiments/e4_queries.json`). Ba truy vấn đã dùng để hiệu
 chỉnh ở ADR 0010 **không** nằm trong tập này.
 
 ### M6-B2. Thước đo
@@ -186,6 +186,9 @@ hoặc thu hẹp ở lần sửa sau. Không đổi công thức giữa chừng 
 ---
 
 ## C. Kết quả (điền sau khi đo, 2026-12-22)
+
+*(Các số trong mục C và E là của lượt ngày 2026-12-22. File báo cáo nay chứa lượt đo lại ngày 2026-12-26, cùng kết luận: xem
+[ADR 0012, mục F](0012-multi-domain-e4.md).)*
 
 Báo cáo đầy đủ: [e4_evidence_report.md](../../experiments/results/e4_evidence_report.md). 40 truy vấn, 3 lượt, một lần chạy
 1.304 giây trên stack thật. Cả năm giả thuyết đều đúng.
