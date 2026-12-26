@@ -204,7 +204,8 @@ lạc đề vào top 10. Thu hẹp kênh SQL trong kết quả của index loạ
 
 - Khi chỉ có **thông tin nhanh** đổi (hết hàng, đóng tin, hết hạn), thu hẹp đã đủ để loại kết quả lỗi thời.
 - Khi **văn bản** đổi, chỉ `freshness_weighted` giảm mạnh số kết quả sai nội dung (H10).
-- Hai cách sửa hai lỗi khác nhau. Kết hợp chúng là hướng tiếp theo hợp lý (FR-FUS-10), nhưng **chưa đo**.
+- Hai cách sửa hai lỗi khác nhau. Kết hợp chúng là hướng tiếp theo hợp lý (FR-FUS-10), **chưa đo chính thức**; mới có số
+  thăm dò trên `ecommerce`. Thiết kế: [ADR 0013](0013-narrowed-evidence-fusion.md).
 
 ### F3. Chi phí
 

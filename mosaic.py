@@ -753,7 +753,7 @@ def cmd_resnapshot(args) -> int:
     return _tool("tools.cdc.snapshot", *argv)
 
 
-# ------------------------------------------------------------------ lakehouse
+# ----------------- lakehouse
 BRONZE_STATUS = "/tmp/mosaic-bronze/status.json"
 
 
@@ -888,7 +888,7 @@ def cmd_e1(args) -> int:
     return _tool("experiments.e1_cdc", *argv)
 
 
-# ------------------------------------------------------------------- shells
+# ------------- shells
 def cmd_sql(args) -> int:
     return compose("exec", "trino", "trino")
 
@@ -901,7 +901,7 @@ def cmd_mysql(args) -> int:
     return compose("exec", "mysql", "mysql", "-ucdc", "-pcdcpw", "ecommerce_tx")
 
 
-# ---------------------------------------------------------------------- main
+# ------------- main
 def main() -> int:
     p = argparse.ArgumentParser(prog="mosaic", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)

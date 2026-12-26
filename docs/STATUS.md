@@ -300,10 +300,10 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
 30. **RRF có tập ứng viên hẹp cũng loại được hàng hết** (thăm dò 2026-12-25; **đã đo chính thức 2026-12-26**, xem cuối mục).
     Nếu kênh SQL chỉ xếp trong 50 kết quả của index và Gold đã biết hàng hết, RRF có stale-hit@10 = 0 ở S2, bằng
     `freshness_weighted`. Lý do: với k = 60 và depth dưới 62, thực thể có ở cả hai kênh luôn đứng trên thực thể chỉ có ở một kênh.
-    `freshness_weighted` vẫn hơn khi văn bản đổi (S7: sai nội dung 0 so với 0,114).
+    `freshness_weighted` **trên cùng tập đã thu hẹp** vẫn hơn khi văn bản đổi (S7: sai nội dung 0 so với 0,114).
     **Đo chính thức:** stale-hit@10 ở S2 bằng 0 trên cả hai domain. nDCG theo nhãn ở S2: `rrf_narrow` 0,691 / 0,944, `freshness_weighted`
-    0,386 / 0,535 (`ecommerce` / `jobmarket`). Ở S7, sai nội dung@10 là 0,114 / 0,116 so với 0,019 / 0,067 (số thăm dò "0" ở trên không lặp
-    lại). Hai cách sửa hai lỗi khác nhau; bản kết hợp chưa đo.
+    0,386 / 0,535 (`ecommerce` / `jobmarket`). Ở S7, sai nội dung@10 là 0,114 / 0,116 so với 0,019 / 0,067. Số thăm dò "0" ở trên là
+    của bản **kết hợp** hai cách, chỉ trên `ecommerce`; bản này chưa đo chính thức ([ADR 0013](adr/0013-narrowed-evidence-fusion.md)).
 31. **E4 chạy ngay sau `up` đo phải watermark cũ** (2026-12-26). Lượt 0 của `jobmarket` bắt đầu 13 giây sau khi Connect khởi động, watermark
     còn cũ 17,5 giờ dù dữ liệu không đổi. `v1` và `gr1_eq52` vì vậy bỏ gần hết kênh index; `freshness_weighted`, RRF và `rrf_narrow` không bị ảnh hưởng.
     Tránh: đợi vài phút sau `up`, chạy `collect` rồi xem `freshness`. Chưa sửa trong code E4.
@@ -374,8 +374,8 @@ Thứ tự chốt ngày 2026-12-25. Công thức fusion giữ nguyên; chỉ t�
 mới, GR1 §5.3.4) viết song song.
 
 1. ~~Thêm RRF có tập ứng viên hẹp làm đường cơ sở cho E4 (finding 30).~~ Xong 2026-12-26, trên cả hai domain.
-2. FR-FUS-10 và E5: thu hẹp kênh SQL bằng top-N, so với k-means. **Thêm bản kết hợp** thu hẹp với bằng chứng độ tươi (finding 30).
-   Viết giả thuyết trước khi đo.
+2. FR-FUS-10 và E5: thu hẹp kênh SQL bằng top-N, so với k-means. Làm trước bản kết hợp thu hẹp với bằng
+   chứng độ tươi: thiết kế và giả thuyết ở [ADR 0013](adr/0013-narrowed-evidence-fusion.md), **chờ duyệt**.
 3. FR-OPS-07: `cycle` kiểm tra thứ tự và cô lập lỗi.
 4. OPA với 5 role của GR1 Table 4.6 và masking lúc truy vấn, kèm `opa test`.
 5. FR-LH-13: luật chất lượng và bảng cách ly.
