@@ -1,5 +1,10 @@
 # Implementation status (Trạng thái implement)
 
+**Cập nhật 2026-12-28.** Đã đo bản kết hợp `fw_narrow` trên 80 truy vấn mới, hai domain ([ADR 0013, mục F](adr/0013-narrowed-evidence-fusion.md)).
+Khi văn bản bị thay hẳn, nó tốt nhất: sai nội dung@10 bằng 0 (`rrf_narrow`: 0,135 / 0,108). Nhưng K4 không đạt trên `ecommerce` (cận dưới −0,023,
+ngưỡng −0,02), nên **chưa đưa vào nền tảng**; báo cáo GR2 nêu nó như một đánh đổi. Việc kế tiếp: demo web, thiết kế
+[đang chờ duyệt](superpowers/specs/2026-12-28-mosaic-demo-design.md), **chưa có code**.
+
 **Cập nhật 2026-12-26.** E4 đã đo trên **cả hai domain** ([ADR 0012, mục F](adr/0012-multi-domain-e4.md)). `jobmarket` nay có 2.000 tin
 và 40 truy vấn có nhãn. Mười giả thuyết chung cho cùng kết luận ở hai domain (chín đúng, H8 sai). Phát hiện quan trọng nhất:
 thu hẹp kênh SQL trong kết quả của index (`rrf_narrow`) có độ liên quan cao hơn hẳn `freshness_weighted`; `freshness_weighted` chỉ hơn khi
@@ -303,10 +308,10 @@ batch 1890–1891, bị rách khi Docker Desktop dừng cứng (finding 19). Ng�
     `freshness_weighted` **trên cùng tập đã thu hẹp** vẫn hơn khi văn bản đổi (S7: sai nội dung 0 so với 0,114).
     **Đo chính thức:** stale-hit@10 ở S2 bằng 0 trên cả hai domain. nDCG theo nhãn ở S2: `rrf_narrow` 0,691 / 0,944, `freshness_weighted`
     0,386 / 0,535 (`ecommerce` / `jobmarket`). Ở S7, sai nội dung@10 là 0,114 / 0,116 so với 0,019 / 0,067. Số thăm dò "0" ở trên là
-    của bản **kết hợp** hai cách, chỉ trên `ecommerce`; bản này chưa đo chính thức ([ADR 0013](adr/0013-narrowed-evidence-fusion.md)).
+    của bản **kết hợp** hai cách; đo chính thức 2026-12-27 cũng cho 0 trên cả hai domain ([ADR 0013](adr/0013-narrowed-evidence-fusion.md)).
 31. **E4 chạy ngay sau `up` đo phải watermark cũ** (2026-12-26). Lượt 0 của `jobmarket` bắt đầu 13 giây sau khi Connect khởi động, watermark
     còn cũ 17,5 giờ dù dữ liệu không đổi. `v1` và `gr1_eq52` vì vậy bỏ gần hết kênh index; `freshness_weighted`, RRF và `rrf_narrow` không bị ảnh hưởng.
-    Tránh: đợi vài phút sau `up`, chạy `collect` rồi xem `freshness`. Chưa sửa trong code E4.
+    **Đã sửa trong E4 (2026-12-27):** trước lượt 0, E4 refresh và chờ tới khi watermark của cả hai kênh dưới 1 SLA, tối đa 10 lần, không được thì dừng.
 32. **Build Gold từng lỗi thoáng qua `Schema gold not found`** (một lần, 2026-12-25). Xảy ra ở `gold.orders` khi bốn model Gold cùng khởi
     động; lần build kế tiếp 125/125. **Chưa rõ nguyên nhân**, nghi do Trino và Nessie. E4 thử lại tối đa 4 lần; `cycle` và `dbt` thì không. Không
     lặp lại trong hai lượt đo ngày 2026-12-26.

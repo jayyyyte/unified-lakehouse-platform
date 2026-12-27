@@ -2,7 +2,7 @@
 
 *(Narrowed candidates + evidence-based fusion: kênh SQL chỉ xếp trong kết quả của index, rồi Gold xác nhận hoặc bác bỏ từng kết quả)*
 
-**Status:** **Đã duyệt 2026-12-27. Đã có code và số thăm dò (C1); bước xác nhận (C2) chưa chạy** · **Date:** 2026-12-26 · **Relates to:**
+**Status:** **Đã duyệt 2026-12-27, đã đo. K1–K3 đúng, K4 không đạt trên `ecommerce`: báo cáo như một đánh đổi, chưa đưa vào nền tảng (mục F)** · **Date:** 2026-12-26 · **Relates to:**
 [ADR 0011](0011-evidence-based-fusion.md) (công thức), [ADR 0012](0012-multi-domain-e4.md) (E4 hai domain); đặc tả v1.2 mục 2.9,
 FR-FUS-10, FR-EXP-07.
 
@@ -165,4 +165,29 @@ K3 không chặn quyết định. Nếu đúng, nó là lý do để làm FB2 (e
 
 ## F. Kết quả
 
-*Chưa đo.*
+**Quyết định theo D3 (2026-12-28): chưa đưa `fw_narrow` vào nền tảng.** K1, K2, K3 đúng trên cả hai domain. K4 không đạt trên `ecommerce`.
+
+Đo ngày 2026-12-27, 40 truy vấn mới × 3 lượt mỗi domain, seed `20261227`, cùng commit sạch `841b925`: run `883292bee0` (`ecommerce`, 792 giây) và
+`e89ae41889` (`jobmarket`, 795 giây). Mỗi domain chỉ có một lượt xác nhận hoàn tất. Watermark ở dưới 0,16 SLA trước lượt 0. Số đầy đủ:
+[e4_confirm_report.md](../../experiments/results/e4_confirm_report.md).
+
+| | Hiệu số, `ecommerce` | Hiệu số, `jobmarket` | Kết luận |
+|---|---:|---:|---|
+| **K1** sai nội dung@10, S7 | −0,135 [−0,152; −0,118] | −0,108 [−0,123; −0,094] | đúng |
+| **K2** nDCG nhãn, S7, trừ `rrf_narrow` | +0,081 [0,068; 0,095] | +0,117 [0,100; 0,134] | đúng |
+| **K2** nDCG nhãn, S7, trừ `freshness_weighted` | +0,287 [0,223; 0,347] | +0,411 [0,369; 0,451] | đúng |
+| **K3** nDCG oracle hẹp, S6 *(bất lợi)* | −0,079 [−0,095; −0,063] | −0,068 [−0,083; −0,054] | đúng |
+| **K4** nDCG nhãn, S6, cận dưới ≥ −0,02 | −0,005 [**−0,023**; 0,012] | +0,002 [−0,005; 0,009] | **không đạt** |
+
+### Đọc kết quả
+
+- **Khi văn bản bị thay hẳn (S7), bản kết hợp tốt nhất trên cả hai domain:** sai nội dung@10 bằng 0, và nDCG theo nhãn cao nhất trong bốn policy.
+- **K4 không đạt không có nghĩa là đã chứng minh `fw_narrow` kém liên quan hơn.** Khoảng tin cậy chứa 0; nó chỉ chưa đủ hẹp để loại trừ mức mất
+  hơn 0,02. Trên `ecommerce`, 20 truy vấn kém đi, 14 tốt lên, 6 không đổi (mô tả sau khi đo, không dùng để kết luận).
+- **K3 là cái giá đã đo được:** một câu thêm vào vô hại vẫn làm đổi thứ tự kết quả. `content_hash` chỉ biết văn bản *có* đổi, không biết đổi *nhiều hay ít*.
+- **Với N = 10, `fw_narrow` không giảm lỗi nào** (0,156 và 0,139, bằng `rrf_narrow`): chỉ có 10 ứng viên cho 10 chỗ thì không có gì để thay vào.
+
+### Không làm gì tiếp với kết quả này
+
+Không nới ngưỡng 0,02, không đo thêm truy vấn cho tới khi đạt, không chọn lại N theo bảng độ nhạy. Muốn xét lại thì cần cơ chế mới, viết giả thuyết mới
+trước khi đo. Ứng viên hợp lý nhất là FB2 (embed lại lúc truy vấn), vì nó nhắm đúng vào K3.
