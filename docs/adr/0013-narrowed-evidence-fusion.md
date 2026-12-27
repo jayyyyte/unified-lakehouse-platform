@@ -2,7 +2,7 @@
 
 *(Narrowed candidates + evidence-based fusion: kênh SQL chỉ xếp trong kết quả của index, rồi Gold xác nhận hoặc bác bỏ từng kết quả)*
 
-**Status:** **Đề xuất, chờ duyệt. Chưa có code, chưa tính số nào** · **Date:** 2026-12-26 · **Relates to:**
+**Status:** **Đã duyệt 2026-12-27. Đã có code và số thăm dò (C1); bước xác nhận (C2) chưa chạy** · **Date:** 2026-12-26 · **Relates to:**
 [ADR 0011](0011-evidence-based-fusion.md) (công thức), [ADR 0012](0012-multi-domain-e4.md) (E4 hai domain); đặc tả v1.2 mục 2.9,
 FR-FUS-10, FR-EXP-07.
 
