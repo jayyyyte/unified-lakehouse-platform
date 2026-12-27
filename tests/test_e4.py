@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from experiments import e4_adapter, e4_analyze, e4_fusion
+from experiments import e4_adapter, e4_analyze, e4_confirm, e4_fusion
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = dt.datetime(2026, 12, 25, 9, 0, tzinfo=dt.timezone.utc)
@@ -143,7 +143,7 @@ class Sharing(unittest.TestCase):
     def test_shared_files_name_no_domain(self):
         banned = re.compile(r"product|sku|invento|payment|posting|recruiter|salary|vacancy|stock|pric|sold|employer|deadline",
                             re.IGNORECASE)
-        for name in ("e4_fusion.py", "e4_analyze.py", "e4_adapter.py"):
+        for name in ("e4_fusion.py", "e4_analyze.py", "e4_confirm.py", "e4_adapter.py"):
             for n, line in enumerate((ROOT / "experiments" / name).read_text(encoding="utf-8").splitlines(), 1):
                 self.assertIsNone(banned.search(line), f"{name}:{n}: {line}")
 
@@ -203,6 +203,108 @@ class Narrow(unittest.TestCase):
         row = pool(hits, rejected=[1], values={key: key for key in hits}, sql=range(100, 150))
         self.assertIn(1, e4_analyze.ranking(row, "rrf"))
         self.assertNotIn(1, e4_analyze.ranking(row, "rrf_narrow"))
+
+
+class NarrowedEvidence(unittest.TestCase):
+    """Properties that follow from the formula (ADR 0013, D2). They are not experimental evidence."""
+
+    HITS = list(range(1, 51))
+    VALUES = {key: (key * 37) % 101 for key in HITS}
+
+    def both(self, rejected=(), changed=(), **kw):
+        row = pool(self.HITS, rejected=rejected, values=self.VALUES, sql=range(100, 150), **kw)
+        for key in changed:
+            ok, stamp, _ = row["facts"][key]
+            row["facts"][key] = (ok, stamp, True)
+        return e4_analyze.ranking(row, "rrf_narrow"), e4_analyze.ranking(row, "fw_narrow")
+
+    def test_equal_when_no_text_changed(self):
+        plain, evidence = self.both()
+        self.assertEqual(plain, evidence)
+
+    def test_equal_and_clean_when_ten_eligible_hits_remain(self):
+        rejected = self.HITS[:40]
+        plain, evidence = self.both(rejected)
+        self.assertEqual(plain, evidence)
+        self.assertFalse(set(plain) & set(rejected))
+        self.assertEqual(len(plain), 10)
+
+    def test_below_ten_eligible_hits_only_plain_rrf_fills_up_with_outdated_ones(self):
+        rejected = self.HITS[:44]
+        plain, evidence = self.both(rejected)
+        self.assertEqual((len(plain), len(set(plain) & set(rejected))), (10, 4))
+        self.assertEqual(sorted(evidence), self.HITS[44:])
+
+    def test_changed_text_is_demoted_but_not_removed(self):
+        plain, evidence = self.both(changed=[1])
+        self.assertLess(plain.index(1), evidence.index(1) if 1 in evidence else 99)
+        row = pool([1, 2, 3], values={1: 3, 2: 2, 3: 1})
+        row["facts"][1] = (*row["facts"][1][:2], True)
+        self.assertIn(1, e4_analyze.ranking(row, "fw_narrow"))
+
+    def test_an_entity_outside_the_index_never_appears(self):
+        for keys in self.both():
+            self.assertLessEqual(set(keys), set(self.HITS))
+
+    def test_size_limits_the_sql_channel_only(self):
+        row = pool([1, 2, 3], values={1: 1, 2: 2, 3: 3})
+        self.assertEqual(e4_analyze.narrowed(row, 2), [2, 1])
+        self.assertEqual(set(e4_analyze.ranking(row, "fw_narrow", size=2)), {1, 2, 3})
+
+
+class Confirmation(unittest.TestCase):
+    GOOD = {"K1": [(-.1, -.2, -.01)], "K2": [(.1, .01, .2), (.1, .01, .2)], "K3": [(-.1, -.2, -.01)], "K4": [(0, -.02, .1)]}
+
+    def test_each_hypothesis_can_be_refuted(self):
+        self.assertEqual(set(e4_confirm.judge(self.GOOD).values()), {True})
+        for name, bad in (("K1", [(-.1, -.2, 0)]), ("K2", [(.1, .01, .2), (.1, 0, .2)]), ("K2", [(.1, 0, .2), (.1, .01, .2)]),
+                          ("K3", [(-.1, -.2, 0)]), ("K4", [(0, -.021, .1)])):
+            verdict = e4_confirm.judge({**self.GOOD, name: bad})
+            self.assertEqual([k for k, ok in verdict.items() if not ok], [name])
+
+    def test_decision_follows_the_table_and_needs_every_domain(self):
+        yes = dict(K1=True, K2=True, K3=True, K4=True)
+        for change, word in (({}, "Adopt"), ({"K3": False}, "Adopt"), ({"K2": False}, "trade-off"),
+                             ({"K4": False}, "trade-off"), ({"K1": False}, "Recommend `rrf_narrow`")):
+            self.assertIn(word, e4_confirm.decide({"a": yes, "b": {**yes, **change}})[1])
+
+    def test_a_confirmation_run_never_replaces_the_main_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Sharing.ledger(self, Path(tmp), ("old", "jobmarket"))
+            for name in ("e4_runs.jsonl", "e4_pools.jsonl"):
+                path = Path(tmp) / name
+                lines = [json.loads(line) for line in path.read_text().splitlines()]
+                with path.open("a") as out:
+                    out.writelines(json.dumps(dict(line, run="new", query_set="confirm")) + "\n" for line in lines)
+            for name, run in (("main", "old"), ("confirm", "new")):
+                self.assertEqual(e4_analyze.load("jobmarket", Path(tmp), name)[0], {"S0": run})
+
+    def test_query_sets_match_in_shape_and_share_no_text(self):
+        from collections import Counter
+        for domain in e4_adapter.domains():
+            main, confirm = (e4_adapter.load_queries(domain, name=name) for name in ("main", "confirm"))
+            shape = [Counter((q["leaf"], q.get("kind")) for q in qs) for qs in (main, confirm)]
+            self.assertEqual(shape[0], shape[1], domain)
+            texts = [q["text"].lower() for q in main + confirm]
+            self.assertEqual(len(texts), len(set(texts)), domain)
+
+
+class Watermarks(unittest.TestCase):
+    def wait(self, ages, attempts=3):
+        answers, notes, refreshed = iter(ages), [], []
+        with mock.patch.object(e4_fusion, "_job", lambda *a: next(answers)), mock.patch.object(e4_fusion.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            e4_fusion.await_watermarks("d", lambda: refreshed.append(1), lambda **kw: notes.append(kw), attempts)
+        return len(refreshed), notes
+
+    def test_refreshes_until_both_are_proven_and_records_it(self):
+        good = dict(sql=.4, ann=.1)
+        refreshed, notes = self.wait([dict(sql=210.0, ann=35.0), dict(sql=.4, ann=None), good])
+        self.assertEqual((refreshed, notes), (3, [dict(event="watermarks", ages_sla=good)]))
+
+    def test_gives_up_instead_of_measuring(self):
+        with self.assertRaisesRegex(RuntimeError, "watermarks"):
+            self.wait([dict(sql=210.0, ann=35.0)] * 3)
 
 
 class JobPg(FakePg):

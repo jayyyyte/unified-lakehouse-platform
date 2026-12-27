@@ -7,7 +7,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 - **Stale-hit@10**: share of the ten slots held by an entity the live source calls ineligible.
 - **nDCG (oracle)**: agreement with RRF over perfectly fresh data. It measures fidelity, not relevance.
 - **nDCG (label)**: right role family, open and before its deadline at the source. Labels come from the corpus.
-- `gr1_eq52` is GR1 Eq. 5.2 as written; `v1` is the formula of 2026-12-15; `v2` is ADR 0011 as of 2026-12-22, which attenuates an entity when any column changed; `freshness_weighted` attenuates it only when the embedded text changed. `rrf_narrow` is plain RRF whose SQL channel ranks only the index hits that Gold calls eligible.
+- `gr1_eq52` is GR1 Eq. 5.2 as written; `v1` is the formula of 2026-12-15; `v2` is ADR 0011 as of 2026-12-22, which attenuates an entity when any column changed; `freshness_weighted` attenuates it only when the embedded text changed. `rrf_narrow` is plain RRF whose SQL channel ranks only the index hits that Gold calls eligible. `fw_narrow` is `freshness_weighted` on that same narrowed channel ([ADR 0013](../../docs/adr/0013-narrowed-evidence-fusion.md)); here it is exploratory, its hypotheses are judged on new queries only.
 
 ## S0 - nothing changed
 
@@ -20,6 +20,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.000 [0.000, 0.000] | 0.999 [0.998, 1.000] | 0.564 [0.523, 0.601] | 10 |
 | freshness_weighted | 0.000 [0.000, 0.000] | 0.999 [0.998, 1.000] | 0.564 [0.523, 0.601] | 10 |
 | rrf_narrow | 0.000 [0.000, 0.000] | 0.431 [0.383, 0.480] | 0.946 [0.890, 0.988] | 10 |
+| fw_narrow | 0.000 [0.000, 0.000] | 0.431 [0.383, 0.480] | 0.946 [0.890, 0.988] | 10 |
 
 ## S1 - closed, Gold not rebuilt yet
 
@@ -32,6 +33,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.149 [0.139, 0.158] | 0.930 [0.917, 0.942] | 0.463 [0.426, 0.498] | 10 |
 | freshness_weighted | 0.149 [0.139, 0.158] | 0.930 [0.917, 0.942] | 0.463 [0.426, 0.498] | 10 |
 | rrf_narrow | 0.093 [0.080, 0.106] | 0.393 [0.349, 0.441] | 0.837 [0.780, 0.882] | 10 |
+| fw_narrow | 0.093 [0.080, 0.106] | 0.393 [0.349, 0.441] | 0.837 [0.780, 0.882] | 10 |
 
 ## S2 - closed, Gold rebuilt
 
@@ -44,6 +46,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.000 [0.000, 0.000] | 0.991 [0.985, 0.995] | 0.535 [0.491, 0.574] | 10 |
 | freshness_weighted | 0.000 [0.000, 0.000] | 0.991 [0.985, 0.995] | 0.535 [0.491, 0.574] | 10 |
 | rrf_narrow | 0.000 [0.000, 0.000] | 0.431 [0.385, 0.481] | 0.944 [0.886, 0.988] | 10 |
+| fw_narrow | 0.000 [0.000, 0.000] | 0.431 [0.385, 0.481] | 0.944 [0.886, 0.988] | 10 |
 
 ## S3 - salary changed, still open
 
@@ -56,6 +59,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.000 [0.000, 0.000] | 0.991 [0.988, 0.993] | 0.547 [0.505, 0.584] | 10 |
 | freshness_weighted | 0.000 [0.000, 0.000] | 0.999 [0.998, 1.000] | 0.564 [0.523, 0.601] | 10 |
 | rrf_narrow | 0.000 [0.000, 0.000] | 0.431 [0.383, 0.480] | 0.946 [0.890, 0.988] | 10 |
+| fw_narrow | 0.000 [0.000, 0.000] | 0.431 [0.383, 0.480] | 0.946 [0.890, 0.988] | 10 |
 
 ## S4 - reopened, index built before
 
@@ -68,6 +72,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.000 [0.000, 0.000] | 0.923 [0.914, 0.931] | 0.559 [0.518, 0.597] | 10 |
 | freshness_weighted | 0.000 [0.000, 0.000] | 0.923 [0.914, 0.931] | 0.559 [0.518, 0.597] | 10 |
 | rrf_narrow | 0.000 [0.000, 0.000] | 0.361 [0.313, 0.410] | 0.944 [0.887, 0.987] | 10 |
+| fw_narrow | 0.000 [0.000, 0.000] | 0.361 [0.313, 0.410] | 0.944 [0.887, 0.987] | 10 |
 
 ## S5-before - 60 s of traffic, Gold not rebuilt
 
@@ -80,6 +85,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.000 [0.000, 0.000] | 0.631 [0.595, 0.666] | 0.564 [0.522, 0.601] | 10 |
 | freshness_weighted | 0.000 [0.000, 0.000] | 0.631 [0.595, 0.666] | 0.564 [0.522, 0.601] | 10 |
 | rrf_narrow | 0.000 [0.000, 0.000] | 0.372 [0.323, 0.420] | 0.946 [0.890, 0.988] | 10 |
+| fw_narrow | 0.000 [0.000, 0.000] | 0.372 [0.323, 0.420] | 0.946 [0.890, 0.988] | 10 |
 
 ## S5-after - 60 s of traffic, Gold rebuilt
 
@@ -92,6 +98,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.000 [0.000, 0.000] | 0.987 [0.981, 0.992] | 0.525 [0.477, 0.569] | 10 |
 | freshness_weighted | 0.000 [0.000, 0.000] | 1.000 [1.000, 1.000] | 0.548 [0.500, 0.592] | 10 |
 | rrf_narrow | 0.000 [0.000, 0.000] | 0.418 [0.366, 0.469] | 0.943 [0.883, 0.986] | 10 |
+| fw_narrow | 0.000 [0.000, 0.000] | 0.418 [0.366, 0.469] | 0.943 [0.883, 0.986] | 10 |
 
 ## S8 - deadline passed, no row changed, Gold not rebuilt
 
@@ -104,6 +111,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.000 [0.000, 0.000] | 0.989 [0.982, 0.994] | 0.530 [0.487, 0.569] | 10 |
 | freshness_weighted | 0.000 [0.000, 0.000] | 0.989 [0.982, 0.994] | 0.530 [0.487, 0.569] | 10 |
 | rrf_narrow | 0.000 [0.000, 0.000] | 0.425 [0.381, 0.470] | 0.946 [0.889, 0.988] | 10 |
+| fw_narrow | 0.000 [0.000, 0.000] | 0.425 [0.381, 0.470] | 0.946 [0.889, 0.988] | 10 |
 
 ## S9 - whole companies withdrew their postings, Gold rebuilt
 
@@ -116,6 +124,7 @@ Every policy is scored on the same recorded candidate pools. Brackets are 95% bo
 | v2 | 0.000 [0.000, 0.000] | 0.887 [0.856, 0.918] | 0.502 [0.455, 0.548] | 10 |
 | freshness_weighted | 0.000 [0.000, 0.000] | 0.887 [0.856, 0.918] | 0.502 [0.455, 0.548] | 10 |
 | rrf_narrow | 0.000 [0.000, 0.000] | 0.483 [0.441, 0.526] | 0.951 [0.900, 0.989] | 10 |
+| fw_narrow | 0.000 [0.000, 0.000] | 0.483 [0.441, 0.526] | 0.951 [0.900, 0.989] | 10 |
 
 ## Text changes (S6, S7)
 
@@ -130,8 +139,36 @@ The same postings in both: one of each query's top three index hits. S6 appends 
 | v2 | 0.980 [0.976, 0.985] | 0.549 [0.508, 0.587] | 0.899 [0.882, 0.915] | 0.471 [0.430, 0.511] | 0.130 [0.113, 0.147] |
 | freshness_weighted | 0.935 [0.925, 0.944] | 0.530 [0.488, 0.570] | 0.913 [0.899, 0.926] | 0.504 [0.462, 0.543] | 0.067 [0.058, 0.074] |
 | rrf_narrow | 0.428 [0.380, 0.477] | 0.946 [0.890, 0.988] | 0.335 [0.297, 0.377] | 0.813 [0.761, 0.857] | 0.116 [0.099, 0.132] |
+| fw_narrow | 0.367 [0.321, 0.416] | 0.944 [0.887, 0.987] | 0.370 [0.330, 0.413] | 0.945 [0.889, 0.987] | 0.000 [0.000, 0.000] |
 | re-embed | 0.999 [0.998, 1.000] | 0.566 [0.525, 0.603] | 0.909 [0.893, 0.923] | 0.547 [0.506, 0.584] | 0.054 [0.043, 0.064] |
 
+## Narrowed candidates and evidence together (exploratory, ADR 0013)
+
+Narrow oracle: `rrf_narrow` on the pool recorded after the index was refreshed. This query set was seen before the hypotheses were written, so nothing is judged here.
+
+| Policy | S0 nDCG (label) | S6 nDCG (label) | S6 nDCG (narrow oracle) | S7 nDCG (label) | S7 wrong content@10 | Fewest results |
+|---|---:|---:|---:|---:|---:|---:|
+| rrf | 0.564 [0.523, 0.601] | 0.564 [0.523, 0.601] | 0.427 [0.380, 0.475] | 0.446 [0.406, 0.485] | 0.161 [0.146, 0.175] | 10 |
+| freshness_weighted | 0.564 [0.523, 0.601] | 0.530 [0.488, 0.570] | 0.395 [0.352, 0.440] | 0.504 [0.462, 0.543] | 0.067 [0.058, 0.074] | 10 |
+| rrf_narrow | 0.946 [0.890, 0.988] | 0.946 [0.890, 0.988] | 0.995 [0.991, 0.998] | 0.813 [0.761, 0.857] | 0.116 [0.099, 0.132] | 10 |
+| fw_narrow | 0.946 [0.890, 0.988] | 0.944 [0.887, 0.987] | 0.923 [0.907, 0.939] | 0.945 [0.889, 0.987] | 0.000 [0.000, 0.000] | 10 |
+
+| `fw_narrow` | Difference |
+|---|---:|
+| S7 wrong content@10, minus rrf_narrow | -0.116 [-0.132, -0.099] |
+| S7 nDCG (label), minus rrf_narrow | 0.132 [0.108, 0.155] |
+| S7 nDCG (label), minus freshness_weighted | 0.442 [0.393, 0.486] |
+| S6 nDCG (narrow oracle), minus rrf_narrow | -0.072 [-0.087, -0.057] |
+| S6 nDCG (label), minus rrf_narrow | -0.003 [-0.010, 0.001] |
+
+Number of index hits the SQL channel may rank:
+
+| Candidates | rrf_narrow S6 label | rrf_narrow S7 label | rrf_narrow S7 wrong | fw_narrow S6 label | fw_narrow S7 label | fw_narrow S7 wrong |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10 | 0.970 | 0.787 | 0.153 | 0.969 | 0.875 | 0.153 |
+| 20 | 0.961 | 0.791 | 0.142 | 0.959 | 0.958 | 0.000 |
+| 30 | 0.956 | 0.806 | 0.128 | 0.952 | 0.951 | 0.000 |
+| 50 | 0.946 | 0.813 | 0.116 | 0.944 | 0.945 | 0.000 |
 ## By kind of query (nDCG by label)
 
 | Policy | S0 plain (24) | S0 confusable (6) | S0 synonym (6) | S0 twin (4) | S2 plain (24) | S2 confusable (6) | S2 synonym (6) | S2 twin (4) |
@@ -143,6 +180,7 @@ The same postings in both: one of each query's top three index hits. S6 appends 
 | v2 | 0.544 | 0.636 | 0.561 | 0.578 | 0.522 | 0.603 | 0.522 | 0.527 |
 | freshness_weighted | 0.544 | 0.636 | 0.561 | 0.578 | 0.522 | 0.603 | 0.522 | 0.527 |
 | rrf_narrow | 0.914 | 1.000 | 0.986 | 1.000 | 0.910 | 1.000 | 0.986 | 1.000 |
+| fw_narrow | 0.914 | 1.000 | 0.986 | 1.000 | 0.910 | 1.000 | 0.986 | 1.000 |
 
 ## Near-duplicates (S2, S8, S9)
 
@@ -157,23 +195,24 @@ The same postings in both: one of each query's top three index hits. S6 appends 
 | v2 | 100% | 24% |
 | freshness_weighted | 100% | 24% |
 | rrf_narrow | 100% | 44% |
+| fw_narrow | 100% | 44% |
 
 ## Stale-hit@10 as the last refresh recedes (S2)
 
 The recorded S2 pools, evaluated later without any refresh. Age enters a formula only through `now`, so the clock is moved instead of the data. In brackets: share of queries that got no result at all.
 
-| Time since recording | rrf | post_filter | gr1_eq52 | v1 | v2 | freshness_weighted | rrf_narrow |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| as measured | 0.105 | 0.000 | 0.072 | 0.000 | 0.000 | 0.000 | 0.000 |
-| +4 min | 0.105 | 0.000 | 0.079 | 0.000 | 0.000 | 0.000 | 0.000 |
-| +6 min | 0.105 | 0.000 | 0.080 | 0.079 | 0.000 | 0.000 | 0.000 |
-| +10 min | 0.105 | 0.000 | 0.082 | 0.081 | 0.000 | 0.000 | 0.000 |
-| +30 min | 0.105 | 0.000 | 0.082 | 0.082 | 0.000 | 0.000 | 0.000 |
-| +1 h | 0.105 | 0.000 | 0.082 | 0.082 | 0.000 | 0.000 | 0.000 |
-| +1 day | 0.105 | 0.000 | 0.120 | 0.120 | 0.000 | 0.000 | 0.000 |
-| +16 days | 0.105 | 0.000 | 0.000 (100% empty) | 0.000 (100% empty) | 0.000 | 0.000 | 0.000 |
+| Time since recording | rrf | post_filter | gr1_eq52 | v1 | v2 | freshness_weighted | rrf_narrow | fw_narrow |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| as measured | 0.105 | 0.000 | 0.072 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| +4 min | 0.105 | 0.000 | 0.079 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| +6 min | 0.105 | 0.000 | 0.080 | 0.079 | 0.000 | 0.000 | 0.000 | 0.000 |
+| +10 min | 0.105 | 0.000 | 0.082 | 0.081 | 0.000 | 0.000 | 0.000 | 0.000 |
+| +30 min | 0.105 | 0.000 | 0.082 | 0.082 | 0.000 | 0.000 | 0.000 | 0.000 |
+| +1 h | 0.105 | 0.000 | 0.082 | 0.082 | 0.000 | 0.000 | 0.000 | 0.000 |
+| +1 day | 0.105 | 0.000 | 0.120 | 0.120 | 0.000 | 0.000 | 0.000 | 0.000 |
+| +16 days | 0.105 | 0.000 | 0.000 (100% empty) | 0.000 (100% empty) | 0.000 | 0.000 | 0.000 | 0.000 |
 
-Check of the moved clock: trial 0 was recorded again after really waiting 354 s. 280 of 280 rankings equal the ones computed by moving the clock. Stale-hit@10 on the waited pools: rrf 0.105, post_filter 0.000, gr1_eq52 0.000, v1 0.000, v2 0.000, freshness_weighted 0.000, rrf_narrow 0.000.
+Check of the moved clock: trial 0 was recorded again after really waiting 354 s. 320 of 320 rankings equal the ones computed by moving the clock. Stale-hit@10 on the waited pools: rrf 0.105, post_filter 0.000, gr1_eq52 0.000, v1 0.000, v2 0.000, freshness_weighted 0.000, rrf_narrow 0.000, fw_narrow 0.000.
 
 ## What the evidence said about index hits
 
