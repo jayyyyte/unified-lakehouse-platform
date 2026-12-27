@@ -30,6 +30,7 @@ from pathlib import Path
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from experiments import source_lock
 from experiments.e4_adapter import QUERY_SETS, domains, load_adapter, load_queries
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -394,6 +395,7 @@ def main():
         parser.error("the confirmation set is only for --only text (ADR 0013, C2)")
     from experiments import e4_analyze, e4_confirm
     if not args.analyze:
+        source_lock.hold("e4")
         with (ROOT / "experiments/results/e4_runs.jsonl").open("a", encoding="utf-8") as log:
             protocol(args.domain, secrets.token_hex(5), args.trials, args.seed, args.quick, args.only, args.queries, log)
     return e4_confirm.main() if args.queries == "confirm" else e4_analyze.main(args.domain)

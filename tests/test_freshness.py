@@ -188,7 +188,7 @@ class Watermarks(unittest.TestCase):
         ordered = [r[0] for r in sorted(rows, key=retrieval_main._rank_key)]
         self.assertEqual(ordered, [3, 2, 1])
 
-        api_spec = importlib.util.spec_from_file_location("mosaic_api_test",
+        api_spec = importlib.util.spec_from_file_location("services.api.__main__",
                                                           ROOT / "services/api/__main__.py")
         api_mod = importlib.util.module_from_spec(api_spec)
         api_spec.loader.exec_module(api_mod)

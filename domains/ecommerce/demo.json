@@ -1,0 +1,28 @@
+{
+  "label": "Store",
+  "thing": "product",
+  "placeholder": "Describe what you need",
+  "examples": ["waterproof hiking backpack", "ergonomic chair for long work days", "compact stroller", "lightweight backpack for trail running"],
+  "collection": "This demo searches 1,000 products, from backpacks and kitchen tools to desks and pet supplies.",
+  "rank_name": "stock rank",
+  "status_label": "Stock",
+  "sellout": {
+    "button": "Sell out",
+    "token": "Sold out",
+    "state": "sold out",
+    "happened": "has sold out",
+    "chip": "Wrong: sold out",
+    "already": "This product is already sold out."
+  },
+  "content_button": "Change product content",
+  "evidence": {"rrf": 13.5, "mosaic": 0},
+  "cards": {
+    "gold": "SELECT product_id AS id, name, category_name AS category, description, format('%,d VND', cast(price AS bigint)) AS detail, format('%d in stock', coalesce(stock_qty, 0)) AS status, coalesce(stock_qty, 0) > 0 AS available FROM iceberg.gold.product_catalog",
+    "live": "SELECT p.id, p.name, c.name AS category, p.description, format('%,d VND', cast(p.price AS bigint)) AS detail, format('%d in stock', coalesce(i.stock_qty, 0)) AS status, coalesce(i.stock_qty, 0) > 0 AS available FROM postgresql.public.products p JOIN postgresql.public.categories c ON c.id = p.category_id LEFT JOIN postgresql.public.inventory i ON i.product_id = p.id"
+  },
+  "events": {
+    "sellout": {"topic": "mosaic.postgres.public.inventory", "key": "product_id"},
+    "content": {"topic": "mosaic.postgres.public.products", "key": "id"}
+  },
+  "silver": "iceberg.silver.products"
+}

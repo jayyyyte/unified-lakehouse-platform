@@ -888,6 +888,12 @@ def cmd_e1(args) -> int:
     return _tool("experiments.e1_cdc", *argv)
 
 
+def cmd_demo(args) -> int:
+    """In this process on purpose: `run()` kills its child 0.25 s after Ctrl+C, before the source is restored."""
+    from services.demo import server
+    return server.main(args.port, args.sample)
+
+
 # ------------- shells
 def cmd_sql(args) -> int:
     return compose("exec", "trino", "trino")
@@ -1034,6 +1040,10 @@ def main() -> int:
     domain_test = sub.add_parser("test-domain", help="activate and verify the second domain")
     domain_test.add_argument("--domain", choices=domains_with("demo.py"), required=True)
     domain_test.set_defaults(func=lambda a: _tool("domains." + a.domain + ".demo"))
+    demo = sub.add_parser("demo", help="web demo: compare three searches while you change the live source")
+    demo.add_argument("--port", type=int, default=8500)
+    demo.add_argument("--sample", action="store_true", help="sample data in the browser; needs no stack")
+    demo.set_defaults(func=cmd_demo)
     tags = sub.add_parser("tags", help="propagate source tags and test the embedding guard")
     tags.add_argument("--domain", default="ecommerce")
     tags.set_defaults(func=lambda a: jobs("mosaic_platform.governance.propagate", "--domain", a.domain))
