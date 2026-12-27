@@ -2,8 +2,11 @@
 
 **Cập nhật 2026-12-28.** Đã đo bản kết hợp `fw_narrow` trên 80 truy vấn mới, hai domain ([ADR 0013, mục F](adr/0013-narrowed-evidence-fusion.md)).
 Khi văn bản bị thay hẳn, nó tốt nhất: sai nội dung@10 bằng 0 (`rrf_narrow`: 0,135 / 0,108). Nhưng K4 không đạt trên `ecommerce` (cận dưới −0,023,
-ngưỡng −0,02), nên **chưa đưa vào nền tảng**; báo cáo GR2 nêu nó như một đánh đổi. Việc kế tiếp: demo web, thiết kế
-[đang chờ duyệt](superpowers/specs/2026-12-28-mosaic-demo-design.md), **chưa có code**.
+ngưỡng −0,02), nên **chưa đưa vào nền tảng**; báo cáo GR2 nêu nó như một đánh đổi.
+
+**Demo web đã chạy thật trên cả hai domain** (`python mosaic.py demo`, [RUNBOOK](RUNBOOK.md#demo-web), [thiết kế](superpowers/specs/2026-12-28-mosaic-demo-design.md)).
+Đã kiểm trên trình duyệt: bán hết và tráo nội dung ở Store, tráo nội dung ở Jobs, dựng lại index, reset, mất và có lại kết nối. Kill giữa chừng rồi chạy lại
+khôi phục nguồn, Ctrl+C trả lại nguồn, `reconcile` 0/0/0 trên 12 bảng sau đó. Chưa thử: nút "Close job" bằng chuột, máy khác, màn hình nhỏ, trình duyệt ngoài Chromium.
 
 **Cập nhật 2026-12-26.** E4 đã đo trên **cả hai domain** ([ADR 0012, mục F](adr/0012-multi-domain-e4.md)). `jobmarket` nay có 2.000 tin
 và 40 truy vấn có nhãn. Mười giả thuyết chung cho cùng kết luận ở hai domain (chín đúng, H8 sai). Phát hiện quan trọng nhất:

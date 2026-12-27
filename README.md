@@ -83,6 +83,7 @@ platform/          *** GENERIC CORE -- no domain vocabulary permitted ***
 domains/
   ecommerce/         ddl/, connectors/, retrieval.yaml, tags.yaml
   jobmarket/         optional connector template, DDL, Gold, tags, retrieval, demo
+services/demo/     web demo: three searches side by side on live data (`python mosaic.py demo`)
 services/api/      local console, /query, /freshness, /watermarks, /stockout
 experiments/       E1..E4 runners, JSONL ledgers and Markdown reports
 docs/adr/          architecture decision records

@@ -1,6 +1,6 @@
 # Thiết kế kỹ thuật: demo web của MOSAIC
 
-**Trạng thái:** chờ duyệt, chưa có code · **Ngày:** 2026-12-28 · **Giao diện gốc:** `mosaic-prototype.zip` (xuất từ Claude Design)
+**Trạng thái:** đã duyệt 2026-12-28 (cách A) · **Ngày:** 2026-12-28 · **Giao diện gốc:** `mosaic-prototype.zip` (xuất từ Claude Design)
 
 ## 1. Mục đích
 
@@ -18,7 +18,7 @@ Một trang web cho thấy lỗi mà MOSAIC sửa, trên dữ liệu thật: đ�
 
 **Không làm:** đăng nhập và phân quyền, đưa lên Internet, bản điện thoại, sửa `platform/`, OPA, lịch refresh tự động, nhiều người thao tác cùng lúc.
 
-## 2. Điểm cần bạn quyết: cột MOSAIC dùng cấu hình nào
+## 2. Cột MOSAIC dùng cấu hình nào (đã chọn: A)
 
 Cấu hình mặc định của nền tảng xếp kênh SQL theo tồn kho trên **toàn catalog**. Chạy thật ngày 2026-12-28, câu "waterproof hiking backpack", top 10 của
 `freshness_weighted` chỉ có 4 balo. Còn lại gồm túi ngủ, gậy leo núi, đèn ngủ, lược chải lông thú, máy tiệt trùng bình sữa và loa.
@@ -48,10 +48,10 @@ N = 50 như ADR 0013, dù N = 20 cho 40/40, để màn hình khớp với cấu 
 ## 3. Kiến trúc
 
 ```text
-Browser ──► mosaic.py demo  (máy host, 127.0.0.1:8090, chỉ thư viện chuẩn)
+Browser ──► mosaic.py demo  (máy host, 127.0.0.1:8500, chỉ thư viện chuẩn)
               ├─ file tĩnh: giao diện
               ├─ tìm kiếm ──► container api: POST /compare   (encoder, pgvector, Trino, fuse)
-              ├─ độ tươi  ──► container api: GET /freshness
+              ├─ độ tươi  ──► container api: GET /datasets, POST /collect
               ├─ tên, giá, trạng thái sống ──► Trino
               └─ đổi nguồn, build Gold, refresh index ──► adapter và lệnh E4 đang dùng
 ```
@@ -70,8 +70,8 @@ Browser ──► mosaic.py demo  (máy host, 127.0.0.1:8090, chỉ thư viện 
 | `services/demo/static/` *(mới)* | `index.html`, `app.js`, `render.js`, `styles.css`, `fonts/` từ prototype; `adapter.js` viết lại; bản cũ giữ thành `adapter.sample.js` |
 | `services/api/compare.py` *(mới)* và route `/compare` | Ba danh sách từ **một** lần đọc |
 | `domains/<domain>/demo.json` *(mới)* | Mọi thứ riêng của domain: tên hiển thị, câu mẫu, nhãn nút, câu SQL lấy thông tin cho thẻ |
-| `experiments/e4_fusion.py` | `refresh_gold` thêm tham số tuỳ chọn để báo bước đang chạy; hành vi của E4 không đổi |
-| `mosaic.py` | Lệnh `demo [--sample] [--port 8090]` |
+| `experiments/source_lock.py` *(mới)* | Khoá "chỉ một bên được đổi nguồn", dùng chung cho demo, E4 và `test-domain` |
+| `mosaic.py` | Lệnh `demo [--sample] [--port 8500]` |
 
 `demo.json` giữ đúng nguyên tắc "thêm domain chỉ đụng `domains/`": server và giao diện không chứa tên bảng nào.
 
@@ -129,7 +129,7 @@ Mỗi lúc chỉ chạy một công việc; yêu cầu thứ hai nhận 409. Cá
 
 | Việc | Bước | Ước lượng, suy từ log E4 |
 |---|---|---:|
-| **Update Gold** | chờ Bronze nhận thay đổi → build Silver và Gold → đối chiếu Gold với nguồn → ghi lại độ tươi | 35–50 giây |
+| **Update Gold** | chờ Bronze nhận thay đổi → build Silver và Gold rồi đối chiếu với nguồn (lệnh `dbt` tự ghi độ tươi) | 35–50 giây |
 | **Update index** | dựng index mới từ Gold (gồm kiểm tra PII) → chụp lại văn bản | 20–30 giây |
 | **Reset** | trả dữ liệu nguồn → hai việc trên | 60–80 giây |
 
@@ -144,7 +144,8 @@ Khi Gold vẫn lệch nguồn sau bốn lần thử, công việc báo lỗi và
 | Silver, Gold | build xong **và** đối chiếu với nguồn không còn dòng lệch |
 | Semantic index | refresh xong sau khi Gold đã biết |
 
-Không tầng nào sáng theo đồng hồ như prototype. Tuổi của Gold và index lấy từ `complete_through` trong Freshness Registry.
+Không tầng nào sáng theo đồng hồ như prototype. Tuổi của Gold và index lấy từ `complete_through` trong Freshness Registry. Khi demo chạy, cứ 30 giây nó lấy mẫu lại độ tươi của
+Bronze, vì registry chỉ tiến khi có collector chạy.
 
 ## 5. An toàn dữ liệu
 
@@ -196,3 +197,10 @@ Hàng "Source" trong bảng dataset được bỏ, vì registry không theo dõi
 1. `/compare` và test. 2. Server, công việc nền, khôi phục. 3. Nối giao diện, sửa nội dung. 4. Kiểm chứng thật, viết hướng dẫn trong RUNBOOK.
 
 Nhánh mới `feat/demo-web`, tách sau khi nhánh ADR 0013 đã merge. `services/api/index.html` (console cũ) giữ nguyên.
+
+## 11. Thay đổi so với bản được duyệt
+
+- Cổng 8090 → **8500**: 8090 là cổng mặc định của Trino.
+- Không sửa `refresh_gold`: hai bước build và đối chiếu được hiển thị chung một dòng, nên E4 không phải đổi hàm nào.
+- Thêm `GET /datasets` và `POST /collect` vào container `api`, vì `/freshness` không nói dataset thuộc domain nào.
+- Bỏ các trạng thái mở sẵn `?start=` của prototype: chúng chỉ phục vụ duyệt thiết kế.

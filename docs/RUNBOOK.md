@@ -75,6 +75,28 @@ của riêng domain đó trong một transaction rồi tính lại toàn bộ ta
 Từ 2026-12-23, index lưu thêm `content_hash`. Index dựng trước đó làm `query` báo lỗi `built before content hashes
 existed`. Chạy một lần cho mỗi domain: `python mosaic.py embed refresh -- --domain <domain>`.
 
+## Demo web
+
+```powershell
+python mosaic.py up          # nếu stack chưa chạy
+python mosaic.py demo        # rồi mở http://127.0.0.1:8500
+```
+
+**Bật trước buổi trình bày.** Lệnh này refresh Gold và index của cả hai domain trước khi mở trang; đo được 78–105 giây khi stack đã ấm. Ngay sau `up` sẽ
+lâu hơn, vì phải chờ watermark mới.
+
+| Nút | Thời gian đo ngày 2026-12-28 |
+|---|---:|
+| Update Gold (gồm chờ Bronze) | 21–32 giây |
+| Update index | 14 giây |
+| Reset demo, một domain đã đổi | 55 giây |
+
+- **Dừng bằng Ctrl+C.** Nguồn được trả lại như cũ. Nếu bị kill hoặc mất điện, lần `demo` kế tiếp tự khôi phục; đừng xoá `experiments/results/e4_undo_*.jsonl`.
+- **Không có bên ghi nào khác.** `demo`, `e4` và `test-domain` khoá lẫn nhau. `loadgen` và `stockout` không bị khoá, nên đừng chạy cùng lúc.
+- **Dự phòng:** `python mosaic.py demo --sample` không cần Docker. Góc phải trang ghi "Sample data" hoặc "Live data".
+- Bấm "Guided tour" để đi hết câu chuyện; "Do it for me" tự bấm nút của bước đó.
+- Hai cột RRF và MOSAIC dùng cấu hình thu hẹp của [ADR 0013](adr/0013-narrowed-evidence-fusion.md), không phải mặc định của nền tảng. Trang có ghi điều này.
+
 ## Đo tải
 
 `python mosaic.py e4` chạy quy trình ở [ADR 0011](adr/0011-evidence-based-fusion.md), mất khoảng 25 phút
