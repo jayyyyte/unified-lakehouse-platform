@@ -21,7 +21,8 @@ from experiments.e4_adapter import load_wording
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "experiments/results"
 K, DEPTH, LIMIT = 60, 50, 10            # k and depth of pools recorded before they carried their own
-POLICIES = ("rrf", "post_filter", "gr1_eq52", "v1", "v2", "freshness_weighted", "rrf_narrow")
+POLICIES = ("rrf", "post_filter", "gr1_eq52", "v1", "v2", "freshness_weighted", "rrf_narrow", "fw_narrow")
+NARROW = {"rrf_narrow": "rrf", "fw_narrow": "freshness_weighted"}     # the formula each one feeds
 SCENARIOS = ("S0", "S1", "S2", "S3", "S4", "S5-before", "S5-after", "S6", "S7", "S8", "S9")
 GOLD_BEHIND = ("S1", "S5-before")         # scenarios in which Gold and the source disagree
 AGES = [("as measured", 0), ("+4 min", 240), ("+6 min", 360), ("+10 min", 600), ("+30 min", 1800),
@@ -57,13 +58,14 @@ def settings(row):
     return cfg.get("rrf_k", K), cfg.get("depth", DEPTH), float(weights.get("sql", 1.0)), float(weights.get("ann", 1.0))
 
 
-def narrowed(row):
+def narrowed(row, size=None):
     """The SQL channel's order over the index hits it still calls eligible (STATUS finding 30).
+    `size` keeps only the first hits as candidates; the index channel itself is not shortened.
 
     Pools recorded before 2026-12-25 have no values. Where Gold agreed with the source, the
     complete live order is the same order; elsewhere it cannot be rebuilt and the answer is None.
     """
-    keys = [key for key, _ in row["ann"] if row["facts"].get(key, (False,))[0]]
+    keys = [key for key, _ in row["ann"][:size] if row["facts"].get(key, (False,))[0]]
     values = row.get("values")
     if values is not None:
         return sorted(keys, key=lambda key: (values[key] is None, -(values[key] or 0), key))
@@ -73,12 +75,12 @@ def narrowed(row):
     return sorted(keys, key=place.__getitem__)
 
 
-def ranking(row, policy, shift=0, kind="exponential", alpha=None, beta=None):
+def ranking(row, policy, shift=0, kind="exponential", alpha=None, beta=None, size=None):
     """Top keys of one policy on one pool, `shift` seconds after it was recorded.
     None when an old pool lacks what the policy needs."""
     k, depth, own_alpha, own_beta = settings(row)
     alpha, beta = own_alpha if alpha is None else alpha, own_beta if beta is None else beta
-    keys = narrowed(row) if policy == "rrf_narrow" else row["sql"]
+    keys = narrowed(row, size) if policy in NARROW else row["sql"]
     if keys is None:
         return None
     sql = [(key, None) for key in keys]
@@ -93,7 +95,7 @@ def ranking(row, policy, shift=0, kind="exponential", alpha=None, beta=None):
     elif policy == "v2":
         hits = fusion_history.v2(sql, row["ann"], timed, row["proofs"], row["slas"], k=k, depth=depth, limit=LIMIT)
     else:
-        policy = "rrf" if policy == "rrf_narrow" else policy
+        policy = NARROW.get(policy, policy)
         channel = [fusion.Channel(rows, row["proofs"][c], row["slas"][c], w)
                    for c, rows, w in (("sql", sql, alpha), ("ann", row["ann"], beta))]
         hits = fusion.fuse(*channel, row["facts"], policy=policy, k=k, depth=depth, limit=LIMIT, kind=kind,
@@ -174,20 +176,22 @@ def report_path(domain):
     return RESULTS / ("e4_evidence_report.md" if domain == "ecommerce" else f"e4_evidence_report_{domain}.md")
 
 
-def _rows(path, domain):
-    """The lines of one domain. Lines written before ADR 0012 name none: there was only one."""
+def _rows(path, domain, query_set):
+    """The lines of one domain and query set. Lines written before ADR 0012 name no domain, and before
+    ADR 0013 no set: there was only one."""
     if not path.is_file():
         return []
     with path.open(encoding="utf-8") as lines:
-        return [row for row in map(json.loads, lines) if row.get("domain", "ecommerce") == domain]
+        return [row for row in map(json.loads, lines) if row.get("domain", "ecommerce") == domain
+                and row.get("query_set", "main") == query_set]
 
 
-def load(domain, results=RESULTS):
-    events = _rows(results / "e4_runs.jsonl", domain)
+def load(domain, results=RESULTS, query_set="main"):
+    events = _rows(results / "e4_runs.jsonl", domain, query_set)
     finished = [e["run"] for e in events if e["event"] == "finished"]
     if not finished:
-        sys.exit(f"no finished E4 run of domain '{domain}' in the ledger")
-    pools = [row for row in _rows(results / "e4_pools.jsonl", domain) if row["run"] in finished]
+        sys.exit(f"no finished E4 run of domain '{domain}' with the '{query_set}' queries in the ledger")
+    pools = [row for row in _rows(results / "e4_pools.jsonl", domain, query_set) if row["run"] in finished]
     source = {}                                     # scenario -> the latest finished run that has it
     for row in pools:
         source[row["scenario"]] = max(row["run"], source.get(row["scenario"], row["run"]), key=finished.index)
@@ -211,29 +215,38 @@ def cell(stat):
     return f"{stat[0]:.3f} [{stat[1]:.3f}, {stat[2]:.3f}]"
 
 
+class Scorer:
+    """Scores answers on loaded pools against the live truth, the corpus labels and a reference order."""
+
+    def __init__(self, events, pools):
+        self.leaves = {e["run"]: {int(key): leaf for key, leaf in e["leaves"].items()}
+                       for e in events if e["event"] == "start"}
+        self.rewritten = {(e["run"], e["trial"]): {int(key): leaf for key, leaf in e["leaves"].items()}
+                          for e in events if e["event"] == "S7"}
+        self.at = {(r["run"], r["scenario"], r["trial"], r["text"]): r for r in pools}
+
+    def reference(self, row):
+        """The pool whose fresh ranking is the target. Where the index could not know an entity (S4) or
+        its text (S6, S7), the target is the state in which it did."""
+        name = {"S4": "S0", "S6": "S6-refreshed", "S7": "S7-refreshed"}.get(row["scenario"], row["scenario"])
+        return self.at[row["run"], name, row["trial"], row["text"]]
+
+    def score(self, row, keys):
+        moved = self.rewritten.get((row["run"], row["trial"]), {}) if row["scenario"].startswith("S7") else {}
+        leaf = {**self.leaves[row["run"]], **moved}
+        relevant = {key for key in row["live"] if leaf[key] == row["leaf"]}
+        return dict(stale=stale_share(keys, row["live_set"]),
+                    wrong=sum(key in moved and moved[key] != row["leaf"] for key in keys) / LIMIT,
+                    ndcg=ndcg(keys, oracle(self.reference(row))), label=ndcg_label(keys, relevant), size=len(keys))
+
+
 def main(domain="ecommerce"):
     source, events, pools = load(domain)
     words = load_wording(domain)
     starts = {e["run"]: e for e in events if e["event"] == "start"}
-    leaves = {run: {int(key): leaf for key, leaf in e["leaves"].items()} for run, e in starts.items()}
-    rewritten = {(e["run"], e["trial"]): {int(key): leaf for key, leaf in e["leaves"].items()}
-                 for e in events if e["event"] == "S7"}
-    at = {(r["run"], r["scenario"], r["trial"], r["text"]): r for r in pools}
+    scorer = Scorer(events, pools)
+    reference, score = scorer.reference, scorer.score
     baseline = [r for r in pools if r["scenario"] == "S0" and r["run"] == source["S0"]]
-
-    def reference(row):
-        """The pool whose fresh ranking is the target. Where the index could not know an entity (S4) or
-        its text (S6, S7), the target is the state in which it did."""
-        name = {"S4": "S0", "S6": "S6-refreshed", "S7": "S7-refreshed"}.get(row["scenario"], row["scenario"])
-        return at[row["run"], name, row["trial"], row["text"]]
-
-    def score(row, keys):
-        moved = rewritten.get((row["run"], row["trial"]), {}) if row["scenario"].startswith("S7") else {}
-        leaf = {**leaves[row["run"]], **moved}
-        relevant = {key for key in row["live"] if leaf[key] == row["leaf"]}
-        return dict(stale=stale_share(keys, row["live_set"]),
-                    wrong=sum(key in moved and moved[key] != row["leaf"] for key in keys) / LIMIT,
-                    ndcg=ndcg(keys, oracle(reference(row))), label=ndcg_label(keys, relevant), size=len(keys))
 
     table = defaultdict(lambda: defaultdict(list))       # (scenario, policy, metric) -> query -> values
     for row in pools:
@@ -274,7 +287,9 @@ def main(domain="ecommerce"):
            f"- **nDCG (label)**: {words['label_metric']} Labels come from the corpus.",
            "- `gr1_eq52` is GR1 Eq. 5.2 as written; `v1` is the formula of 2026-12-15; `v2` is ADR 0011 as of "
            "2026-12-22, which attenuates an entity when any column changed; `freshness_weighted` attenuates it only when the "
-           "embedded text changed. `rrf_narrow` is plain RRF whose SQL channel ranks only the index hits that Gold calls eligible.",
+           "embedded text changed. `rrf_narrow` is plain RRF whose SQL channel ranks only the index hits that Gold calls eligible. "
+           "`fw_narrow` is `freshness_weighted` on that same narrowed channel ([ADR 0013](../../docs/adr/0013-narrowed-evidence-fusion.md)); "
+           "here it is exploratory, its hypotheses are judged on new queries only.",
            ""]
     for scenario in SCENARIOS:
         if scenario in ("S8", "S9") and scenario not in supported:
@@ -298,6 +313,9 @@ def main(domain="ecommerce"):
                     ("S6", "ndcg"), ("S6", "label"), ("S7", "ndcg"), ("S7", "label"), ("S7", "wrong"))) + " |"
                 for p in (*POLICIES, "re-embed")]
         out.append("")
+
+        from experiments.e4_confirm import exploratory
+        out += exploratory(events, pools)
 
     kinds = {row["text"]: row["kind"] for row in pools if row.get("kind")}
     if kinds:

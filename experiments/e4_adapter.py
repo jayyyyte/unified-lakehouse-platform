@@ -4,6 +4,7 @@
 
     adapter.py     class Adapter: how to change, and put back, the live source
     queries.json   hand-written queries, each with the label of its right answers
+    queries_confirm.json   a second, disjoint set for claims first seen on the first one (ADR 0013)
     report.json    the sentences of the report that only make sense for this domain
 
 Two limits every domain shares: entity keys are integers, and the relation that decides whether
@@ -31,8 +32,11 @@ def _read(domain, name, root=None):
     return json.loads((root / domain / "e4" / name).read_text(encoding="utf-8"))
 
 
-def load_queries(domain: str, root: Path | None = None) -> list[dict]:
-    return _read(domain, "queries.json", root)["queries"]
+QUERY_SETS = {"main": "queries.json", "confirm": "queries_confirm.json"}
+
+
+def load_queries(domain: str, root: Path | None = None, name: str = "main") -> list[dict]:
+    return _read(domain, QUERY_SETS[name], root)["queries"]
 
 
 def load_wording(domain: str) -> dict:

@@ -5,6 +5,7 @@
     python mosaic.py e4 --trials 1 --quick   one trial, no real-time wait, no load generator
     python mosaic.py e4 --only text          only the text scenarios S6 and S7, and the costs
     python mosaic.py e4 --only extra         only S8 and S9, for a domain that supports them
+    python mosaic.py e4 --only text --queries confirm --seed 20261227    new queries for K1-K4 (ADR 0013)
     python mosaic.py e4 --analyze            recompute the report from the recorded pools
 
 The host drives the source and the refreshes. The jobs container only records candidate
@@ -29,7 +30,7 @@ from pathlib import Path
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from experiments.e4_adapter import domains, load_adapter, load_queries
+from experiments.e4_adapter import QUERY_SETS, domains, load_adapter, load_queries
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = "@@E4 "
@@ -49,7 +50,7 @@ def record_pools(label):
     from mosaic_platform.retrieval.__main__ import fetch
     spec = _spec(label["domain"])
     with open("/opt/mosaic/results/e4_pools.jsonl", "a", encoding="utf-8") as out:
-        queries = load_queries(label["domain"])
+        queries = load_queries(label["domain"], name=label["query_set"])
         for q in queries:
             d = fetch(spec, q["text"], oracle=True)
             out.write(json.dumps(dict(
@@ -59,10 +60,10 @@ def record_pools(label):
     print(f"{MARK}{len(queries)}")
 
 
-def record_cost(domain, repeats):
+def record_cost(domain, queries, repeats):
     """Wall time per policy, interleaved in random order after a warm-up."""
     from mosaic_platform.retrieval.__main__ import fetch, rank
-    spec, rng, rows, queries = _spec(domain), random.Random(11), [], load_queries(domain)
+    spec, rng, rows, queries = _spec(domain), random.Random(11), [], load_queries(domain, name=queries)
     for policy in COST_POLICIES:
         fetch(spec, "warm-up", policy)
     plan = [(p, q["text"]) for p in COST_POLICIES for q in queries for _ in range(repeats)]
@@ -75,13 +76,25 @@ def record_cost(domain, repeats):
     print(MARK + json.dumps(rows))
 
 
-def run_block(domain, policy):
+def run_block(domain, queries, policy):
     """One policy over every query, so that the host can count what it read at the source."""
     from mosaic_platform.retrieval.__main__ import fetch
-    spec, queries = _spec(domain), load_queries(domain)
+    spec, queries = _spec(domain), load_queries(domain, name=queries)
     for q in queries:
         fetch(spec, q["text"], policy)
     print(f"{MARK}{len(queries)}")
+
+
+def proof_ages(domain):
+    """Age of what the registry can prove about each channel, in units of that dataset's SLA."""
+    from mosaic_platform.freshness.__main__ import report
+    from mosaic_platform.runtime import db
+    spec = _spec(domain)
+    ids = {"sql": spec.channels["sql"]["dataset"], "ann": spec.index(spec.channels["ann"]["index"]).target.id}
+    with db.pg(db.PLATFORM_DB) as conn:
+        rows = {r["dataset"]: r for r in report(conn)}
+    print(MARK + json.dumps({c: rows[i]["complete_lag_seconds"] / rows[i]["sla"]
+                             if rows[i]["complete_lag_seconds"] is not None else None for c, i in ids.items()}))
 
 
 # ------------------------------------------------------------------------------ on the host
@@ -132,6 +145,23 @@ def refresh_gold(adapter, changed=True):
             problem = f"Gold still disagrees with the source on {wrong} rows"
         time.sleep(10)
     raise RuntimeError(problem)
+
+
+def await_watermarks(domain, refresh, note, attempts=10, pause=30):
+    """Refresh until both channels are proven within their SLA (STATUS finding 31).
+
+    Right after `up` the connectors have proven nothing new yet: the data is right but its
+    watermark is as old as the last stop, and every formula that uses age is measured wrongly.
+    """
+    for _ in range(attempts):
+        refresh()
+        ages = _job("--proofs", domain)
+        if all(age is not None and age <= 1 for age in ages.values()):
+            note(event="watermarks", ages_sla=ages)
+            return
+        print(f"  watermarks not current yet (age in SLA units: {ages}); waiting {pause} s", flush=True)
+        time.sleep(pause)
+    raise RuntimeError(f"watermarks did not become current: {ages}")
 
 
 def close_run(domain, note, seconds):
@@ -211,32 +241,32 @@ def _last_pools(run, trial, scenario):
     return [r for r in rows if (r["run"], r["trial"], r["scenario"]) == (run, trial, scenario)]
 
 
-def protocol(domain, run, trials, seed, quick, only, log):
+def protocol(domain, run, trials, seed, quick, only, query_set, log):
     src, t0 = load_adapter(domain), time.monotonic()
 
     def pool(trial, scenario):
-        _job("--pool", json.dumps(dict(domain=domain, run=run, trial=trial, scenario=scenario)))
+        _job("--pool", json.dumps(dict(domain=domain, query_set=query_set, run=run, trial=trial, scenario=scenario)))
         print(f"  [{time.monotonic() - t0:6.0f}s] trial {trial} {scenario} recorded", flush=True)
 
     def note(**fields):
-        log.write(json.dumps(dict(domain=domain, run=run, at=dt.datetime.now(dt.timezone.utc).isoformat(), **fields)) + "\n")
+        log.write(json.dumps(dict(domain=domain, query_set=query_set, run=run, at=dt.datetime.now(dt.timezone.utc).isoformat(), **fields)) + "\n")
         log.flush()
 
     def measure_cost():
         """Read-only, so it can run while a waiting period passes."""
-        note(event="cost", rows=_job("--cost", domain, "3"))
+        note(event="cost", rows=_job("--cost", domain, query_set, "3"))
         from tools.trino import scalar
         scans, statements = {}, {}
         for policy in COST_POLICIES:
             before, since = _scans(src), scalar("SELECT to_iso8601(current_timestamp)")
-            _job("--block", domain, policy)
+            _job("--block", domain, query_set, policy)
             time.sleep(12)                          # PostgreSQL reports idle sessions' counters late
             scans[policy] = _scans(src) - before
             statements[policy] = scalar(
                 "SELECT count(*) FROM system.runtime.queries WHERE \"user\"='mosaic-jobs' "
                 f"AND query LIKE '%postgresql.{src.live_relation}%' "
                 f"AND created >= from_iso8601_timestamp('{since}')")
-        note(event="source_reads", queries=len(load_queries(domain)), scans=scans, statements=statements)
+        note(event="source_reads", queries=len(load_queries(domain, name=query_set)), scans=scans, statements=statements)
 
     def relational(trial, rng, hits):
         """S1-S4: facts move, the text does not."""
@@ -305,8 +335,10 @@ def protocol(domain, run, trials, seed, quick, only, log):
     note(event="start", revision=revision, recovered=recovered, trials=trials, seed=seed, quick=quick, only=only, leaves=src.labels(),
          supports=sorted(src.supports), pairs=src.pairs())
     try:
-        refresh_gold(src, changed=bool(recovered))
-        refresh_index(domain)
+        def refresh():
+            refresh_gold(src, changed=bool(recovered))
+            refresh_index(domain)
+        await_watermarks(domain, refresh, note)
         for trial in range(trials):
             rng = random.Random(f"{seed}-{trial}")
             pool(trial, "S0")
@@ -344,22 +376,27 @@ def main():
     if sys.argv[1:2] == ["--pool"]:
         return record_pools(json.loads(sys.argv[2]))
     if sys.argv[1:2] == ["--cost"]:
-        return record_cost(sys.argv[2], int(sys.argv[3]))
+        return record_cost(sys.argv[2], sys.argv[3], int(sys.argv[4]))
     if sys.argv[1:2] == ["--block"]:
-        return run_block(sys.argv[2], sys.argv[3])
+        return run_block(sys.argv[2], sys.argv[3], sys.argv[4])
+    if sys.argv[1:2] == ["--proofs"]:
+        return proof_ages(sys.argv[2])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--domain", choices=domains(), default="ecommerce")
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--seed", default="20261222")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--only", choices=["all", "text", "extra"], default="all")
+    parser.add_argument("--queries", choices=sorted(QUERY_SETS), default="main")
     parser.add_argument("--analyze", action="store_true")
     args = parser.parse_args()
-    from experiments import e4_analyze
+    if args.queries == "confirm" and args.only != "text" and not args.analyze:
+        parser.error("the confirmation set is only for --only text (ADR 0013, C2)")
+    from experiments import e4_analyze, e4_confirm
     if not args.analyze:
         with (ROOT / "experiments/results/e4_runs.jsonl").open("a", encoding="utf-8") as log:
-            protocol(args.domain, secrets.token_hex(5), args.trials, args.seed, args.quick, args.only, log)
-    return e4_analyze.main(args.domain)
+            protocol(args.domain, secrets.token_hex(5), args.trials, args.seed, args.quick, args.only, args.queries, log)
+    return e4_confirm.main() if args.queries == "confirm" else e4_analyze.main(args.domain)
 
 
 if __name__ == "__main__":

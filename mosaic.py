@@ -1043,9 +1043,12 @@ def main() -> int:
     e4.add_argument("--quick", action="store_true", help="skip the real-time wait and the load phase")
     e4.add_argument("--only", choices=["all", "text", "extra"], default="all",
                     help="text: only the S6/S7 text changes; extra: only S8/S9 (ADR 0012)")
+    e4.add_argument("--queries", choices=["main", "confirm"], default="main", help="confirm: the second query set (ADR 0013)")
+    e4.add_argument("--seed", default="20261222")
     e4.add_argument("--analyze", action="store_true", help="only recompute the report from recorded pools")
     e4.set_defaults(func=lambda a: _tool(
-        "experiments.e4_fusion", "--domain", a.domain, "--trials", str(a.trials), "--only", a.only, *(["--quick"] if a.quick else []),
+        "experiments.e4_fusion", "--domain", a.domain, "--trials", str(a.trials), "--only", a.only,
+        "--queries", a.queries, "--seed", a.seed, *(["--quick"] if a.quick else []),
         *(["--analyze"] if a.analyze else [])))
     sub.add_parser("e2", help="compare two Iceberg layouts on a pinned snapshot").set_defaults(
         func=lambda _: _tool("experiments.e2_lakehouse"))
