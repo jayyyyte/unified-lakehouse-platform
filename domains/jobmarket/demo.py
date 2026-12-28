@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 
+from experiments import source_lock
 from experiments.e4_adapter import load_adapter
 from experiments.e4_fusion import refresh_gold
 from mosaic import compose, _compose_cmd, docker_env
@@ -71,6 +72,7 @@ def activate(source):
 
 
 def main():
+    source_lock.hold("test-domain")
     adapter = load_adapter(NAME)
     activate(adapter.pg)
     # The heartbeat is written after the load, so once Bronze has a later one it has the corpus too.

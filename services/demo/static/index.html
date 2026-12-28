@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MOSAIC demo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app"></div>
+<template id="view">
+<div class="m" ref="{{ rootRef }}">
+
+<header class="top"><div class="wrap">
+  <h1 class="brand"><span class="brandmark" aria-hidden="true"><i></i><i class="f"></i><i></i><i class="f"></i><i></i><i class="e"></i><i></i><i class="e"></i><i class="f"></i></span>MOSAIC</h1>
+  <p class="lede">A search layer that knows how old its data is, and checks old results against fresher data.</p>
+  <div class="{{ domainSegClass }}" role="group" aria-label="Domain" data-tour="domain">
+    <sc-for list="{{ domains }}" as="d"><button type="button" aria-pressed="{{ d.on }}" onClick="{{ d.go }}">{{ d.label }}</button></sc-for>
+  </div>
+  <nav class="tabs" aria-label="Screens">
+    <button type="button" aria-pressed="{{ isTry }}" onClick="{{ goTry }}">Try it</button>
+    <button type="button" aria-pressed="{{ isHood }}" onClick="{{ goHood }}">Under the hood</button>
+  </nav>
+  <button type="button" class="btn" onClick="{{ startTour }}">Guided tour</button>
+  <span class="badge">{{ badge }}</span>
+</div></header>
+
+<sc-if value="{{ offline }}">
+  <div class="off" role="alert"><div class="wrap">
+    <span class="chip wrongc"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>Not connected</span>
+    <span style="flex: 1 1 300px">The demo can't reach the MOSAIC system. Search and updates are paused.</span>
+    <button type="button" class="btn" onClick="{{ retry }}">Try to reconnect</button>
+  </div></div>
+</sc-if>
+
+<sc-if value="{{ isTry }}">
+<main>
+  <div class="wrap search">
+    <form onSubmit="{{ submit }}" class="{{ hl.search }}" data-tour="search" role="search">
+      <label class="field"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L21 21"></path></svg><span class="sr">Search</span><input type="text" value="{{ draft }}" onChange="{{ typing }}" autocomplete="off" placeholder="{{ placeholder }}"></label>
+      <button type="submit" class="btn pri" disabled="{{ offline }}">Search</button>
+    </form>
+    <div class="chips"><span>Examples:</span>
+      <sc-for list="{{ examples }}" as="ex"><button type="button" aria-pressed="{{ ex.on }}" onClick="{{ ex.go }}">{{ ex.text }}</button></sc-for>
+    </div>
+  </div>
+
+  <section class="guide sticky" aria-label="What is happening now"><div class="wrap">
+    <p role="status" aria-live="polite">{{ guideNow }}</p>
+    <sc-if value="{{ guideNext }}"><p class="next">{{ guideNext }}</p></sc-if>
+    <sc-if value="{{ touring }}"><div class="row"><button type="button" class="btn" onClick="{{ tourDo }}" disabled="{{ busy }}">{{ tourLabel }}</button><button type="button" class="link" onClick="{{ endTour }}">Skip tour</button></div></sc-if>
+  </div></section>
+
+  <div class="wrap work">
+    <section aria-label="Results">
+      <div class="bar"><h2>{{ resultsTitle }}</h2>
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" aria-pressed="{{ compare }}" onClick="{{ showAll }}">Compare all three</button>
+          <button type="button" aria-pressed="{{ single }}" onClick="{{ showOne }}">MOSAIC only</button>
+        </div>
+      </div>
+      <sc-if value="{{ message }}">
+        <div class="msg" role="status"><h3>{{ message.title }}</h3><p>{{ message.body }}</p>
+          <button type="button" class="btn" onClick="{{ message.act }}">{{ message.label }}</button></div>
+      </sc-if>
+      <div class="{{ colsClass }}" data-tour="cols">
+        <sc-for list="{{ columns }}" as="c">
+          <section class="{{ c.cls }}" aria-label="{{ c.title }}">
+            <div class="colh">
+              <h3><span class="term d" tabindex="0">{{ c.title }}<span class="tipb" role="tooltip">{{ c.tip }}</span></span></h3>
+              <p>{{ c.line }}</p>
+              <div class="{{ c.countCls }}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ c.countIcon }}"></path></svg>{{ c.count }}</div>
+            </div>
+            <sc-if value="{{ c.loading }}">
+              <sc-for list="{{ skeleton }}" as="k"><div class="card" aria-hidden="true"><span class="sk"></span><span class="ico"></span><span style="display: grid; gap: 10px; padding: 4px 0 26px"><span class="sk" style="width: {{ k.w }}"></span><span class="sk" style="width: 45%"></span></span></div></sc-for>
+            </sc-if>
+            <ol>
+              <sc-for list="{{ c.results }}" as="r">
+                <li class="{{ r.cls }}" data-flip="{{ r.flip }}">
+                  <span class="rank"><span class="sr">Rank </span>{{ r.rank }}</span>
+                  <span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ r.icon }}"></path></svg></span>
+                  <div>
+                    <button type="button" class="pick" aria-pressed="{{ r.selected }}" onClick="{{ r.select }}">{{ r.name }}</button>
+                    <sc-if value="{{ r.was }}"><div class="sub">Indexed as: {{ r.was }}</div></sc-if>
+                    <div class="facts"><span>{{ r.category }}</span><span>{{ r.factA }}</span></div>
+                    <div class="cardf"><b>{{ r.factB }}</b><span class="{{ r.chipCls }}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ r.chipIcon }}"></path></svg>{{ r.chip }}</span>
+                      <sc-if value="{{ r.why }}"><button type="button" class="why" onClick="{{ r.why }}" aria-label="{{ r.whyLabel }}">Why?</button></sc-if></div>
+                  </div>
+                </li>
+              </sc-for>
+            </ol>
+            <sc-if value="{{ c.showDemoted }}">
+              <div class="demo"><h4>Removed or demoted</h4>
+                <sc-if value="{{ c.noneDemoted }}"><p class="sub">Nothing in this search.</p></sc-if>
+                <ul><sc-for list="{{ c.demoted }}" as="d"><li>
+                  <div><div style="font-weight: 600; margin-bottom: 4px">{{ d.name }}</div><span class="{{ d.chipCls }}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ d.chipIcon }}"></path></svg>{{ d.chip }}</span><div class="sub" style="margin-top: 4px">{{ d.note }}</div></div>
+                  <button type="button" class="why" onClick="{{ d.why }}" aria-label="{{ d.whyLabel }}">Why?</button>
+                </li></sc-for></ul>
+              </div>
+            </sc-if>
+          </section>
+        </sc-for>
+      </div>
+    </section>
+
+    <section class="rail" aria-label="Change the data">
+      <div><h2>Change the data</h2><p class="sub" style="margin-top: 4px">{{ selectedLine }}</p></div>
+      <sc-if value="{{ job }}">
+        <div style="border: 2px solid #14212b; border-radius: 8px; padding: 12px; display: grid; gap: 8px" role="status">
+          <div style="font-weight: 600">{{ job.title }}</div>
+          <span class="age"><i style="width: 27px"></i>{{ job.elapsed }}</span>
+          <ul class="steps" style="display: grid; gap: 6px"><sc-for list="{{ job.steps }}" as="s"><li class="{{ s.cls }}"><svg class="{{ s.icls }}" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ s.icon }}"></path></svg>{{ s.text }}</li></sc-for></ul>
+          <p class="sub">You can keep searching. Results use the old data until this finishes.</p>
+        </div>
+      </sc-if>
+      <sc-if value="{{ jobError }}"><p class="card wrong" style="display: block; border: 0; border-radius: 8px" role="alert">{{ jobError }}</p></sc-if>
+      <ol>
+        <li><b>1. Change the source <sc-if value="{{ act.nextChange }}"><span class="nexttag">Next</span></sc-if></b>
+          <button type="button" data-tour="sell" class="{{ act.sellCls }}" disabled="{{ act.sellOff }}" onClick="{{ act.sell }}">{{ act.sellLabel }}</button>
+          <button type="button" data-tour="content" class="{{ act.contentCls }}" disabled="{{ act.contentOff }}" onClick="{{ act.content }}">{{ act.contentLabel }}</button>
+          <p class="sub">{{ act.changeNote }}</p></li>
+        <li><b>2. Load it into Gold <sc-if value="{{ act.nextGold }}"><span class="nexttag">Next</span></sc-if></b>
+          <button type="button" data-tour="gold" class="{{ act.goldCls }}" disabled="{{ act.goldOff }}" onClick="{{ act.gold }}">Update Gold</button>
+          <p class="sub">{{ act.goldNote }}</p></li>
+        <li><b>3. Rebuild the index <sc-if value="{{ act.nextIndex }}"><span class="nexttag">Next</span></sc-if></b>
+          <button type="button" class="{{ act.indexCls }}" disabled="{{ act.indexOff }}" onClick="{{ act.index }}">Update index</button>
+          <p class="sub">{{ act.indexNote }}</p></li>
+      </ol>
+      <button type="button" data-tour="reset" class="{{ act.resetCls }}" disabled="{{ act.resetOff }}" onClick="{{ act.reset }}">Reset demo</button>
+    </section>
+  </div>
+
+  <sc-if value="{{ showJourney }}">
+  <section class="jour sticky" aria-label="Data journey"><div class="wrap">
+    <div class="jourh"><h2>Data journey</h2><span class="sub" style="font-size: 15px">{{ journeyLine }}</span></div>
+    <div class="track">
+      <div class="rule" aria-hidden="true"><i style="width: {{ reachPct }}"></i></div>
+      <sc-if value="{{ token }}"><div class="tok" style="left: {{ tokenLeft }}">{{ token }}</div></sc-if>
+      <ol class="stages"><sc-for list="{{ stages }}" as="s"><li class="{{ s.cls }}">
+        <div><span class="{{ s.termCls }}" tabindex="0">{{ s.name }}<span class="tipb" role="tooltip">{{ s.tip }}</span></span></div>
+        <span class="age"><i style="width: {{ s.ticks }}"></i>{{ s.age }}</span>
+        <div class="know"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ s.icon }}"></path></svg>{{ s.know }}</div>
+      </li></sc-for></ol>
+    </div>
+  </div></section>
+  </sc-if>
+</main>
+</sc-if>
+
+<sc-if value="{{ isHood }}">
+<main class="wrap hood">
+  <section>
+    <h2>How fresh is each dataset?</h2>
+    <p class="in">“Complete through” is the moment up to which a dataset is known to hold every source change. SLA is the longest delay we accept. A dataset with no recent changes is healthy. This demo refreshes only the tables that search reads, so the others fall behind while it runs.</p>
+    <div class="tscroll" tabindex="0" role="region" aria-label="Dataset freshness table"><table class="tbl">
+      <thead><tr><th scope="col" style="width: 25%">Dataset</th><th scope="col" style="width: 11%">Layer</th><th scope="col" style="width: 20%">State</th><th scope="col" style="width: 16%">Last change</th><th scope="col" style="width: 17%">Complete through</th><th scope="col" style="width: 11%">SLA</th></tr></thead>
+      <tbody><tr data-for="{{ datasets }}" data-as="d">
+        <th scope="row">{{ d.name }}</th><td>{{ d.layer }}</td>
+        <td><span class="{{ d.cls }}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ d.icon }}"></path></svg>{{ d.state }}</span></td>
+        <td>{{ d.last }}</td><td><span class="age"><i style="width: {{ d.ticks }}"></i>{{ d.through }}</span></td><td>{{ d.sla }}</td>
+      </tr></tbody>
+    </table></div>
+  </section>
+  <section>
+    <h2>Architecture</h2>
+    <p class="in">Select a part to see what it does.</p>
+    <div class="flow"><sc-for list="{{ nodes }}" as="n"><button type="button" class="{{ n.cls }}" aria-pressed="{{ n.on }}" onClick="{{ n.pick }}">{{ n.name }}</button></sc-for></div>
+    <p class="role" role="status">{{ nodeRole }}</p>
+  </section>
+  <div class="pair">
+    <section>
+      <h2>Evidence</h2>
+      <p class="in" style="margin-bottom: 0">Wrong-content results in the top 10. Lower is better.</p>
+      <div class="ev"><sc-for list="{{ evidence }}" as="e">
+        <span style="font-weight: 600">{{ e.name }}</span><div><i style="{{ e.bar }}"></i>{{ e.value }}</div>
+      </sc-for></div>
+      <p class="sub">Experiment E4, scenario "content replaced", index not yet rebuilt, 40 new queries in each domain.</p>
+      <p style="margin-top: 12px">Both fused columns rank only the index results that Gold still lists as available. This is an experimental setup, not the platform default.</p>
+      <p style="margin-top: 8px"><b>Known cost:</b> a harmless text edit also lowers a result, because MOSAIC sees that the text changed, not how much.</p>
+    </section>
+    <section>
+      <h2>Add a new domain</h2>
+      <p class="in">Store and Jobs run on the same core. A domain is a folder of configuration and data models, so adding one does not change the core.</p>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px"><pre class="tree">domains/ecommerce/
+  ddl/
+  connectors/
+  gold/
+  e4/
+  retrieval.yaml
+  tags.yaml
+  demo.json</pre><pre class="tree">domains/jobmarket/
+  ddl/
+  connectors/
+  gold/
+  e4/
+  retrieval.yaml
+  tags.yaml
+  demo.json</pre></div>
+    </section>
+  </div>
+</main>
+</sc-if>
+
+<sc-if value="{{ why }}">
+  <button type="button" class="scrim" tabindex="-1" aria-label="Close" onClick="{{ closeWhy }}"></button>
+  <aside class="drawer" role="dialog" aria-modal="true" aria-label="Why this result" onKeyDown="{{ whyKeys }}"><div>
+    <div class="row" style="justify-content: space-between; align-items: flex-start"><div style="display: grid; gap: 8px; justify-items: start"><h2>Why? {{ why.name }}</h2><span class="{{ why.chipCls }}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ why.chipIcon }}"></path></svg>{{ why.chip }}</span></div><button type="button" class="btn" data-close="1" onClick="{{ closeWhy }}">Close</button></div>
+    <p class="say">{{ why.say }}</p>
+    <sc-if value="{{ why.caveat }}"><p class="card wrong" style="display: block; border: 0; border-radius: 8px; font-weight: 500">{{ why.caveat }}</p></sc-if>
+    <div class="two">
+      <section class="side stale"><h3>What the index believes</h3><span class="age"><i style="width: {{ why.indexTicks }}"></i>{{ why.indexAge }}</span>
+        <dl style="display: grid; gap: 10px"><sc-for list="{{ why.fields }}" as="f"><div><dt>{{ f.label }}</dt><dd>{{ f.index }}</dd></div></sc-for></dl></section>
+      <section class="side"><h3>What fresher data says</h3><span class="age"><i style="width: {{ why.goldTicks }}"></i>{{ why.goldAge }}</span>
+        <dl style="display: grid; gap: 10px"><sc-for list="{{ why.fields }}" as="f"><div><dt>{{ f.label }}</dt><dd class="{{ f.cls }}">{{ f.gold }}</dd></div></sc-for></dl></section>
+    </div>
+    <details><summary>Technical details</summary>
+      <table class="tbl" style="margin-top: 8px"><thead><tr><th scope="col" style="width: 40%">Channel</th><th scope="col" style="width: 18%">Rank</th><th scope="col" style="width: 18%">Weight</th><th scope="col" style="width: 24%">Adds</th></tr></thead>
+        <tbody><tr><th scope="row">Semantic index</th><td>{{ why.annRank }}</td><td>{{ why.annW }}</td><td>{{ why.annAdd }}</td></tr><tr><th scope="row">Gold {{ why.rankName }}</th><td>{{ why.sqlRank }}</td><td>{{ why.sqlW }}</td><td>{{ why.sqlAdd }}</td></tr></tbody></table>
+      <p style="margin-top: 12px"><b>Final score:</b> {{ why.score }} ({{ why.place }})</p>
+      <p style="margin-top: 4px"><b>Evidence:</b> {{ why.evidence }}</p>
+      <p class="sub" style="margin-top: 8px">Each channel adds weight ÷ (60 + rank).{{ why.sampleNote }}</p>
+    </details>
+  </div></aside>
+</sc-if>
+</div>
+</template>
+<script src="render.js"></script>
+<script src="adapter.js"></script>
+<script src="adapter.sample.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

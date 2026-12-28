@@ -1,0 +1,28 @@
+{
+  "label": "Jobs",
+  "thing": "job",
+  "placeholder": "Describe the job you want",
+  "examples": ["data engineer for streaming pipelines", "dashboards and metrics", "machine learning research", "cloud platform with Kubernetes"],
+  "collection": "This demo searches 2,000 job postings, from data engineering to accounting and logistics.",
+  "rank_name": "priority rank",
+  "status_label": "Status",
+  "sellout": {
+    "button": "Close job",
+    "token": "Job closed",
+    "state": "closed",
+    "happened": "has closed",
+    "chip": "Wrong: job closed",
+    "already": "This job is already closed."
+  },
+  "content_button": "Change job content",
+  "evidence": {"rrf": 10.8, "mosaic": 0},
+  "cards": {
+    "gold": "SELECT posting_id AS id, title AS name, role_family AS category, description, company_name AS detail, if(is_open AND deadline > current_timestamp, 'Open', 'Closed') AS status, is_open AND deadline > current_timestamp AS available FROM iceberg.gold.open_roles",
+    "live": "SELECT j.id, j.title AS name, j.role_family AS category, j.description, c.name AS detail, if(j.is_open AND j.deadline > current_timestamp, 'Open', 'Closed') AS status, j.is_open AND j.deadline > current_timestamp AS available FROM postgresql.jobmarket.job_postings j JOIN postgresql.jobmarket.companies c ON c.id = j.company_id"
+  },
+  "events": {
+    "sellout": {"topic": "mosaic.jobs.jobmarket.job_postings", "key": "id"},
+    "content": {"topic": "mosaic.jobs.jobmarket.job_postings", "key": "id"}
+  },
+  "silver": "iceberg.silver.job_postings"
+}
